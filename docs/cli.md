@@ -308,6 +308,28 @@ Precedence, low to high:
 `chmura.dev.yaml` is **not** in this list — it has its own schema, read only by
 [`chmura-dev`](local-dev.md), and cannot change desired state.
 
+## Submit a deploy directly
+
+The current CLI can submit a manifest to an existing project using its stable
+space and project IDs and an explicit HTTPS endpoint.
+
+```bash
+chmura deploy sp_123/prj_456 --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --detach
+```
+
+Set `CHMURA_TOKEN` to the bootstrap administrator token. Use `--ca-cert` when
+the installation needs additional certificate trust. The command reads
+`chmura.yaml` from the current directory or the path given by `--file` (`-f`).
+It checks installation compatibility, reads the current deploy base and sends
+the manifest with a fresh idempotency key.
+
+`--detach` is required while operation watching is being implemented. The
+command prints the target to stderr before submission and prints the operation
+ID to stdout once the server accepts the deploy. A revision conflict exits `3`.
+Ctrl+C exits `130`. An interrupted submission can already have been accepted,
+and each new invocation starts a new submission with a fresh base and key.
+
 ## Command reference
 
 High-level shortcuts:
