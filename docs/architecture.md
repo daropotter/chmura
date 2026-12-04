@@ -216,6 +216,9 @@ chmura operation watch   op_71f28a
 chmura operation cancel  op_71f28a
 ```
 
+The HTTPS API can [read the current operation snapshot](development/operation-state.md#https-operation-snapshot)
+for the ID returned by `chmura deploy --detach`.
+
 `Ctrl+C` while watching stops watching — it does **not** cancel the remote
 operation, and it exits `130`, not `0` (see [exit codes](cli.md)). Cancelling
 remotely is an explicit command.

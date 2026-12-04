@@ -40,6 +40,14 @@ type Operation struct {
 	Result  []byte
 }
 
+// OperationProgress is the recorded status and version of an operation.
+type OperationProgress struct {
+	ID      string
+	Kind    string
+	Status  OperationStatus
+	Version int64
+}
+
 // OperationUpdate records one owner-authorized transition. Its opaque key is
 // scoped to the operation. Result is canonical and nonempty for terminal states,
 // absent for running; payloads contain secret references rather than values.

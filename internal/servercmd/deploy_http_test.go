@@ -52,6 +52,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	bearer := "Bearer " + string(token)
+	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", bearer, http.StatusUnauthorized, "", 0)
 	checkDeployBase(t, client, baseURL, bearer, http.StatusUnauthorized, 0, "")
 	if resp, _ := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusUnauthorized); resp.Get("WWW-Authenticate") != "Bearer" {
 		t.Fatal("uninitialized server omitted the bearer challenge")
@@ -104,6 +105,16 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err := json.Unmarshal(accepted, &result); err != nil || result.OperationID == "" || result.Status != state.OperationPending {
 		t.Fatalf("acceptance did not include the pending operation: %v", err)
 	}
+	operationURL := endpoint + "/v1/operations/" + result.OperationID
+	checkOperationStatus(t, client, operationURL, "", http.StatusUnauthorized, "", 0)
+	checkOperationStatus(t, client, operationURL, "Bearer "+string(wrongToken), http.StatusUnauthorized, "", 0)
+	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", bearer, http.StatusNotFound, "", 0)
+	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationPending, 1)
+	internal, _, err := store.Accept(ctx, state.Submission{Scope: project.ID, Kind: "deploy", IdempotencyKey: "internal", Intent: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOperationStatus(t, client, endpoint+"/v1/operations/"+internal.ID, bearer, http.StatusNotFound, "", 0)
 	head, err := store.CurrentRevision(ctx, space.ID, project.ID)
 	if err != nil || head.OperationID != result.OperationID || head.Version != 1 {
 		t.Fatalf("HTTP acceptance did not persist selection: %+v error=%v", head, err)
@@ -136,12 +147,65 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err := json.Unmarshal(replay, &repeated); err != nil || repeated != result {
 		t.Fatal("exact retry did not return the original receipt")
 	}
+	for i, status := range []state.OperationStatus{state.OperationRunning, state.OperationSucceeded} {
+		update := state.OperationUpdate{Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: string(status), ExpectedVersion: int64(i + 1), Status: status}
+		if status == state.OperationSucceeded {
+			update.Result = []byte(`{"private":"worker-internal-data"}`)
+		}
+		if _, _, err := store.Update(ctx, update); err != nil {
+			t.Fatal(err)
+		}
+		checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, status, int64(i+2))
+	}
 }
 
 func TestCommandWithoutStateKeepsDiscoveryOnly(t *testing.T) {
 	client, endpoint := startDeployServer(t, "")
 	postDeployment(t, client, endpoint+"/v1/spaces/any/projects/any/deployments", "", "", "application/json", nil, http.StatusNotFound)
 	checkDeployBase(t, client, endpoint+"/v1/spaces/any/projects/any/deploy-base", "", http.StatusNotFound, 0, "")
+	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", "", http.StatusNotFound, "", 0)
+}
+
+func checkOperationStatus(t *testing.T, client *http.Client, url, auth string, status int, progress state.OperationStatus, version int64) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != status {
+		t.Fatalf("HTTPS operation status %d, want %d", res.StatusCode, status)
+	}
+	if status == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal("operation lookup omitted the bearer challenge")
+	}
+	if status != http.StatusOK {
+		return
+	}
+	if res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("operation snapshot can be cached")
+	}
+	var snapshot struct {
+		ID      string                `json:"operation-id"`
+		Kind    string                `json:"kind"`
+		Status  state.OperationStatus `json:"status"`
+		Version int64                 `json:"version"`
+	}
+	decoder := json.NewDecoder(res.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&snapshot); err != nil {
+		t.Fatal("operation snapshot contained unexpected data")
+	}
+	if id := req.URL.Path[len("/v1/operations/"):]; snapshot.ID != id || snapshot.Kind != "deploy" || snapshot.Status != progress || snapshot.Version != version {
+		t.Fatalf("operation did not report %s at version %d", progress, version)
+	}
 }
 
 func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status int, version int64, revisionID string) {

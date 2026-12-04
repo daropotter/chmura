@@ -11,14 +11,13 @@ import (
 	"strings"
 
 	"github.com/daropotter/chmura/internal/api"
-	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/state"
 )
 
 // AdminDeployStore verifies the built-in administrator and serves deploys.
 type AdminDeployStore interface {
 	DeployStore
-	AuthenticateAdmin(context.Context, [32]byte) (state.Admin, error)
+	adminAuthenticator
 	CurrentRevision(context.Context, string, string) (state.RevisionSelection, error)
 }
 
@@ -27,7 +26,7 @@ type AdminDeployStore interface {
 func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/deploy-base", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !authorizeDeploy(w, r, store) {
+		if !authorizeAdmin(w, r, store, "deploy") {
 			return
 		}
 		ctx, spaceID, projectID := r.Context(), r.PathValue("space"), r.PathValue("project")
@@ -38,39 +37,39 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 		}
 		switch {
 		case errors.Is(err, state.ErrNotFound):
-			writeDeployError(w, http.StatusNotFound, "project not found in space")
+			writeAPIError(w, http.StatusNotFound, "project not found in space")
 		case err != nil:
-			writeDeployError(w, http.StatusInternalServerError, "could not read deploy base")
+			writeAPIError(w, http.StatusInternalServerError, "could not read deploy base")
 		default:
-			writeDeployJSON(w, http.StatusOK, api.DeployBase{Version: selection.Version, RevisionID: selection.RevisionID})
+			writeAPIJSON(w, http.StatusOK, api.DeployBase{Version: selection.Version, RevisionID: selection.RevisionID})
 		}
 	})
 	mux.HandleFunc("POST /v1/spaces/{space}/projects/{project}/deployments", func(w http.ResponseWriter, r *http.Request) {
-		if !authorizeDeploy(w, r, store) {
+		if !authorizeAdmin(w, r, store, "deploy") {
 			return
 		}
 		keys := r.Header.Values("Idempotency-Key")
 		if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
-			writeDeployError(w, http.StatusBadRequest, "one Idempotency-Key header is required")
+			writeAPIError(w, http.StatusBadRequest, "one Idempotency-Key header is required")
 			return
 		}
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || mediaType != "application/json" {
-			writeDeployError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 			return
 		}
 		request, err := decodeDeployRequest(w, r)
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				writeDeployError(w, http.StatusRequestEntityTooLarge, "deploy request is too large")
+				writeAPIError(w, http.StatusRequestEntityTooLarge, "deploy request is too large")
 			} else {
-				writeDeployError(w, http.StatusBadRequest, "expected one JSON deploy request")
+				writeAPIError(w, http.StatusBadRequest, "expected one JSON deploy request")
 			}
 			return
 		}
 		if !validDeployRequest(request) {
-			writeDeployError(w, http.StatusBadRequest, "deploy requires a manifest and a valid base version/revision pair")
+			writeAPIError(w, http.StatusBadRequest, "deploy requires a manifest and a valid base version/revision pair")
 			return
 		}
 		accepted, _, err := SubmitDeploy(r.Context(), store, DeploySubmission{
@@ -79,42 +78,17 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 		})
 		switch {
 		case errors.Is(err, ErrInvalidDeployManifest):
-			writeDeployError(w, http.StatusBadRequest, "invalid deploy manifest")
+			writeAPIError(w, http.StatusBadRequest, "invalid deploy manifest")
 		case errors.Is(err, state.ErrNotFound):
-			writeDeployError(w, http.StatusNotFound, "project not found in space")
+			writeAPIError(w, http.StatusNotFound, "project not found in space")
 		case errors.Is(err, state.ErrConflict):
-			writeDeployError(w, http.StatusConflict, "deploy conflicts with project state or an existing request")
+			writeAPIError(w, http.StatusConflict, "deploy conflicts with project state or an existing request")
 		case err != nil:
-			writeDeployError(w, http.StatusInternalServerError, "could not accept deploy")
+			writeAPIError(w, http.StatusInternalServerError, "could not accept deploy")
 		default:
-			writeDeployJSON(w, http.StatusAccepted, api.DeployAccepted{OperationID: accepted.Operation.ID, Status: string(accepted.Operation.Status)})
+			writeAPIJSON(w, http.StatusAccepted, api.DeployAccepted{OperationID: accepted.Operation.ID, Status: string(accepted.Operation.Status)})
 		}
 	})
-}
-
-func authorizeDeploy(w http.ResponseWriter, r *http.Request, store AdminDeployStore) bool {
-	if r.TLS == nil {
-		writeDeployError(w, http.StatusBadRequest, "deploy requires HTTPS")
-		return false
-	}
-	if headers := r.Header.Values("Authorization"); len(headers) == 1 {
-		scheme, token, _ := strings.Cut(headers[0], " ")
-		if strings.EqualFold(scheme, "Bearer") {
-			if digest, err := identity.AdminTokenDigest([]byte(token)); err == nil {
-				_, err := store.AuthenticateAdmin(r.Context(), digest)
-				if err == nil {
-					return true
-				}
-				if !errors.Is(err, state.ErrNotFound) {
-					writeDeployError(w, http.StatusInternalServerError, "could not authenticate deploy")
-					return false
-				}
-			}
-		}
-	}
-	w.Header().Set("WWW-Authenticate", "Bearer")
-	writeDeployError(w, http.StatusUnauthorized, "valid administrator bearer token required")
-	return false
 }
 
 func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (api.DeployRequest, error) {
@@ -142,16 +116,4 @@ func validDeployRequest(request api.DeployRequest) bool {
 		return request.BaseRevisionID == ""
 	}
 	return *request.BaseVersion > 0 && *request.BaseVersion < math.MaxInt64 && strings.TrimSpace(request.BaseRevisionID) != ""
-}
-
-func writeDeployError(w http.ResponseWriter, status int, message string) {
-	writeDeployJSON(w, status, struct {
-		Error string `json:"error"`
-	}{Error: message})
-}
-
-func writeDeployJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
 }

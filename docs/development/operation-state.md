@@ -6,7 +6,7 @@
 profile/TLS validation and before reporting a listening address, retaining the
 handle until shutdown. Initialization failure prevents readiness; the handle is
 also closed on later startup errors. Without the flag the server remains
-discovery-only, with no database. No operation endpoints are exposed yet.
+discovery-only, with no database.
 
 `Open` requires an explicit absolute disk path. It creates the database/schema,
 but no directories, spaces, projects or other domain objects. Paths are encoded
@@ -100,6 +100,22 @@ update retains the context cause, including a busy error from transaction start
 after the timeout expires. A lost response can still follow a committed update;
 retry the same request to recover its receipt. The returned change flag reports
 a newly committed transition, not worker ownership or execution permission.
+
+## HTTPS operation snapshot
+
+With `serve --state`, `GET /v1/operations/{operation}` accepts the operation ID
+returned by deploy submission over HTTPS. Send the bootstrap administrator's
+Bearer token. The administrator has installation-wide access.
+
+`200 OK` returns `operation-id`, `kind`, `status`, and `version`. The version
+belongs to operation progress and increases on each recorded transition. The
+response carries `Cache-Control: no-store`. The lookup reads current progress
+of any atomically accepted deploy, including after a later deploy advances the
+project's desired revision. Only these deploy receipts are public. Intent,
+terminal result data, and internal operations remain private.
+
+Missing or invalid credentials return `401` with a Bearer challenge. Unknown
+IDs and internal operations return `404` after authentication.
 
 ## Limits and next increments
 

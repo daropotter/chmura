@@ -93,6 +93,7 @@ func newServeCmd() *cobra.Command {
 				}
 				defer func() { result = errors.Join(result, database.Close()) }()
 				server.RegisterDeployRoutes(handler, database)
+				server.RegisterOperationRoute(handler, database)
 			}
 			listener, err := net.Listen("tcp", address)
 			if err != nil {
