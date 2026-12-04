@@ -15,6 +15,23 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
+// GetDeployProgress reads an atomically accepted deploy by installation-wide
+// ID. The caller must have installation-wide authorization.
+func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.OperationProgress, error) {
+	var progress state.OperationProgress
+	err := s.db.QueryRowContext(ctx, `SELECT o.id, o.kind, o.status, o.version FROM operations o
+		WHERE o.id = ? AND o.kind = 'deploy' AND EXISTS (
+			SELECT 1 FROM revision_selections r WHERE r.project_id = o.scope AND r.operation_id = o.id AND r.key_hash = ?
+		)`, id, deployRecordKey(id)).Scan(&progress.ID, &progress.Kind, &progress.Status, &progress.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.OperationProgress{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.OperationProgress{}, fmt.Errorf("read deploy progress: %w", err)
+	}
+	return progress, nil
+}
+
 // AcceptDeploy commits a manifest, pending operation and desired selection
 // against the requested base in one transaction. An exact retry returns the
 // original acceptance with created=false, even after the head has moved. A
