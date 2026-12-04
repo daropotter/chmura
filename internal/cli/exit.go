@@ -1,19 +1,23 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
+
+	"github.com/daropotter/chmura/internal/apiclient"
 )
 
-// Exit codes, per docs/cli.md. Codes 3 (state conflict), 4 (degraded under
-// --fail-on-degraded), and 130 (Ctrl+C) are part of the contract but are only
-// produced once the operations that raise them exist; they arrive with them.
+// Exit codes produced by the CLI, per docs/cli.md.
 const (
-	ExitOK    = 0 // success
-	ExitError = 1 // execution error
-	ExitUsage = 2 // bad arguments, configuration, or a missing confirmation
+	ExitOK          = 0   // success
+	ExitError       = 1   // execution error
+	ExitUsage       = 2   // bad arguments, configuration, or a missing confirmation
+	ExitConflict    = 3   // state conflict
+	ExitInterrupted = 130 // interrupted with Ctrl+C
 )
 
 // usageError marks an error as an argument/usage problem rather than an
@@ -27,6 +31,11 @@ func (e *usageError) Unwrap() error { return e.err }
 // Execute runs the chmura CLI and returns the process exit code. It renders its
 // own error output, so the caller only forwards the code to os.Exit.
 func Execute(args []string, stdout, stderr io.Writer) int {
+	return ExecuteContext(context.Background(), args, stdout, stderr)
+}
+
+// ExecuteContext runs the CLI with the caller's cancellation context.
+func ExecuteContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	root := NewRootCmd()
 	root.SetArgs(args)
 	root.SetOut(stdout)
@@ -35,22 +44,28 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 
-	err := root.Execute()
+	err := root.ExecuteContext(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "Error:", err.Error())
 	}
 	return classify(err)
 }
 
-// classify maps an error returned by cobra to a contract exit code. Argument
-// and usage problems are ExitUsage; anything else is an execution error.
+// classify maps argument errors, remote conflicts and interruptions to the CLI contract.
 func classify(err error) int {
 	if err == nil {
 		return ExitOK
 	}
+	if errors.Is(err, context.Canceled) {
+		return ExitInterrupted
+	}
 	var ue *usageError
 	if errors.As(err, &ue) {
 		return ExitUsage
+	}
+	var statusErr *apiclient.HTTPStatusError
+	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict {
+		return ExitConflict
 	}
 	// cobra reports an unknown subcommand and a NoArgs violation with the same
 	// "unknown command ..." message; both are usage problems.

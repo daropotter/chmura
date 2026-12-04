@@ -117,10 +117,8 @@ func authorizeDeploy(w http.ResponseWriter, r *http.Request, store AdminDeploySt
 	return false
 }
 
-const maxDeployBodyBytes = 1 << 20
-
 func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (api.DeployRequest, error) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDeployBodyBytes))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, api.MaxDeployRequestBytes))
 	decoder.DisallowUnknownFields()
 	var request api.DeployRequest
 	if err := decoder.Decode(&request); err != nil {

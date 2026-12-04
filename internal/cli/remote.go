@@ -29,7 +29,7 @@ func newRemoteInspectCmd() *cobra.Command {
 			if endpoint == "" {
 				return &usageError{errors.New("remote inspect requires --endpoint")}
 			}
-			httpClient, err := inspectionHTTPClient(caFile)
+			httpClient, err := installationHTTPClient(caFile)
 			if err != nil {
 				return &usageError{err}
 			}
@@ -54,7 +54,7 @@ func newRemoteInspectCmd() *cobra.Command {
 	return cmd
 }
 
-func inspectionHTTPClient(caFile string) (*http.Client, error) {
+func installationHTTPClient(caFile string) (*http.Client, error) {
 	if caFile == "" {
 		return nil, nil
 	}

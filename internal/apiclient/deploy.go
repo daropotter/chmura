@@ -14,6 +14,9 @@ import (
 	"github.com/daropotter/chmura/internal/api"
 )
 
+// ErrDeployRequestTooLarge means the encoded body exceeds the API's size limit.
+var ErrDeployRequestTooLarge = errors.New("deploy request exceeds size limit after JSON encoding")
+
 // DeployTarget identifies an existing space and project by stable IDs.
 type DeployTarget struct {
 	SpaceID   string
@@ -61,6 +64,9 @@ func (c *Client) SubmitDeploy(ctx context.Context, target DeployTarget, token, i
 	body, err := json.Marshal(submission)
 	if err != nil {
 		return api.DeployAccepted{}, fmt.Errorf("encode deploy submission: %w", err)
+	}
+	if len(body) > api.MaxDeployRequestBytes {
+		return api.DeployAccepted{}, ErrDeployRequestTooLarge
 	}
 	request, err := c.newDeployRequest(ctx, http.MethodPost, target, "deployments", token, bytes.NewReader(body))
 	if err != nil {

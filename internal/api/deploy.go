@@ -1,5 +1,8 @@
 package api
 
+// MaxDeployRequestBytes is the largest JSON deploy submission the API accepts.
+const MaxDeployRequestBytes = 1 << 20
+
 // DeployBase describes the project's current desired selection. An existing
 // project with no selection has version zero and an empty revision ID.
 type DeployBase struct {
