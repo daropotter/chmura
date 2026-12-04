@@ -35,9 +35,9 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return &usageError{err}
 			}
-			token := os.Getenv("CHMURA_TOKEN")
-			if token == "" || strings.ContainsAny(token, " \t\r\n") {
-				return &usageError{errors.New("set CHMURA_TOKEN to the administrator bearer token")}
+			token, err := installationToken()
+			if err != nil {
+				return err
 			}
 			declaration, err := readDeployManifest(manifestFile)
 			if err != nil {

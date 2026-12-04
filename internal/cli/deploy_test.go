@@ -58,6 +58,7 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.RegisterDeployRoutes(handler, store)
+	server.RegisterOperationRoute(handler, store)
 	var handshakes atomic.Int32
 	fixture, ca := startDeployCLIServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/info" {
@@ -92,6 +93,24 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 	}
 	if handshakes.Load() != 2 {
 		t.Error("each deploy must check installation compatibility")
+	}
+	head, err := store.CurrentRevision(ctx, space.ID, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "start", ExpectedVersion: 1, Status: state.OperationRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := Execute([]string{"operation", "inspect", head.OperationID, "--endpoint", fixture.URL, "--ca-cert", ca}, &out, &stderr); code != ExitOK {
+		t.Fatalf("inspect of accepted deploy exited %d", code)
+	}
+	for _, value := range []string{head.OperationID, "deploy", "running", "Version: 2"} {
+		if !strings.Contains(out.String(), value) {
+			t.Errorf("operation inspection omitted %q", value)
+		}
 	}
 }
 
