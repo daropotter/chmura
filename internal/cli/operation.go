@@ -14,20 +14,23 @@ import (
 )
 
 func newOperationCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "operation", Short: "Inspect recorded operations"}
-	cmd.AddCommand(newOperationInspectCmd())
+	cmd := &cobra.Command{Use: "operation", Short: "Read recorded operation progress"}
+	cmd.AddCommand(
+		newOperationActionCmd("inspect", "Read the current state of an operation", inspectOperation),
+		newOperationActionCmd("watch", "Follow an operation to its terminal state", watchOperation),
+	)
 	return cmd
 }
 
-func newOperationInspectCmd() *cobra.Command {
+func newOperationActionCmd(action, description string, run func(*cobra.Command, *apiclient.Client, string, string) error) *cobra.Command {
 	var endpoint, caFile string
 	cmd := &cobra.Command{
-		Use:   "inspect <operation-id>",
-		Short: "Read the current state of an operation",
+		Use:   action + " <operation-id>",
+		Short: description,
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if endpoint == "" {
-				return &usageError{errors.New("operation inspect requires --endpoint")}
+				return &usageError{fmt.Errorf("operation %s requires --endpoint", action)}
 			}
 			id := args[0]
 			if !api.ValidOperationID(id) {
@@ -48,13 +51,7 @@ func newOperationInspectCmd() *cobra.Command {
 			if err != nil {
 				return &usageError{err}
 			}
-			snapshot, err := inspectOperation(cmd.Context(), client, id, token)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Operation: %s\nKind: %q\nStatus: %q\nVersion: %d\n",
-				snapshot.OperationID, snapshot.Kind, snapshot.Status, snapshot.Version)
-			return err
+			return run(cmd, client, id, token)
 		},
 	}
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "installation HTTPS endpoint")
@@ -62,11 +59,43 @@ func newOperationInspectCmd() *cobra.Command {
 	return cmd
 }
 
-func inspectOperation(ctx context.Context, client *apiclient.Client, id, token string) (api.OperationSnapshot, error) {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
-	defer stop()
+func inspectOperation(cmd *cobra.Command, client *apiclient.Client, id, token string) error {
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 	if _, err := client.Info(ctx); err != nil {
-		return api.OperationSnapshot{}, err
+		stop()
+		return err
 	}
-	return client.Operation(ctx, id, token)
+	snapshot, err := client.Operation(ctx, id, token)
+	stop()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Operation: %s\nKind: %q\nStatus: %q\nVersion: %d\n",
+		snapshot.OperationID, snapshot.Kind, snapshot.Status, snapshot.Version)
+	return err
+}
+
+func watchOperation(cmd *cobra.Command, client *apiclient.Client, id, token string) error {
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+	defer stop()
+	// Restore default handling after the first interrupt so another Ctrl+C
+	// can terminate a watch whose output destination is blocked.
+	restore := context.AfterFunc(ctx, stop)
+	defer restore()
+	if _, err := client.Info(ctx); err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	terminal, err := client.WatchOperation(ctx, id, token, func(snapshot api.OperationSnapshot) error {
+		_, err := fmt.Fprintf(out, "Operation %s (%q) at version %d: %q\n",
+			snapshot.OperationID, snapshot.Kind, snapshot.Version, snapshot.Status)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if terminal.Status != "succeeded" {
+		return fmt.Errorf("operation %s ended with status %q", id, terminal.Status)
+	}
+	return nil
 }

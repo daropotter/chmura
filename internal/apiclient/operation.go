@@ -22,8 +22,12 @@ func (c *Client) Operation(ctx context.Context, id, token string) (api.Operation
 	if err := c.doJSON(request, "operation lookup", http.StatusOK, &snapshot); err != nil {
 		return api.OperationSnapshot{}, err
 	}
-	if snapshot.OperationID != id || strings.TrimSpace(snapshot.Kind) == "" || strings.TrimSpace(snapshot.Status) == "" || snapshot.Version < 1 {
+	if !validOperationSnapshot(snapshot, id) {
 		return api.OperationSnapshot{}, errors.New("invalid operation snapshot")
 	}
 	return snapshot, nil
+}
+
+func validOperationSnapshot(snapshot api.OperationSnapshot, id string) bool {
+	return snapshot.OperationID == id && strings.TrimSpace(snapshot.Kind) != "" && strings.TrimSpace(snapshot.Status) != "" && snapshot.Version > 0
 }
