@@ -42,7 +42,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, endpoint := startDeployServer(t, path)
+	client, endpoint, stopServer := startDeployServer(t, path)
 	projectURL := endpoint + "/v1/spaces/" + space.ID + "/projects/" + project.ID
 	url := projectURL + "/deployments"
 	baseURL := projectURL + "/deploy-base"
@@ -53,6 +53,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	}
 	bearer := "Bearer " + string(token)
 	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", bearer, http.StatusUnauthorized, "", 0)
+	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/unknown/events", bearer, http.StatusUnauthorized)
 	checkDeployBase(t, client, baseURL, bearer, http.StatusUnauthorized, 0, "")
 	if resp, _ := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusUnauthorized); resp.Get("WWW-Authenticate") != "Bearer" {
 		t.Fatal("uninitialized server omitted the bearer challenge")
@@ -106,6 +107,9 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatalf("acceptance did not include the pending operation: %v", err)
 	}
 	operationURL := endpoint + "/v1/operations/" + result.OperationID
+	eventsURL := operationURL + "/events"
+	operationEvents(t, client, http.MethodGet, eventsURL, "", http.StatusUnauthorized)
+	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/unknown/events", bearer, http.StatusNotFound)
 	checkOperationStatus(t, client, operationURL, "", http.StatusUnauthorized, "", 0)
 	checkOperationStatus(t, client, operationURL, "Bearer "+string(wrongToken), http.StatusUnauthorized, "", 0)
 	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", bearer, http.StatusNotFound, "", 0)
@@ -115,6 +119,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOperationStatus(t, client, endpoint+"/v1/operations/"+internal.ID, bearer, http.StatusNotFound, "", 0)
+	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/"+internal.ID+"/events", bearer, http.StatusNotFound)
 	head, err := store.CurrentRevision(ctx, space.ID, project.ID)
 	if err != nil || head.OperationID != result.OperationID || head.Version != 1 {
 		t.Fatalf("HTTP acceptance did not persist selection: %+v error=%v", head, err)
@@ -147,6 +152,9 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err := json.Unmarshal(replay, &repeated); err != nil || repeated != result {
 		t.Fatal("exact retry did not return the original receipt")
 	}
+	operationEvents(t, client, http.MethodHead, eventsURL, bearer, http.StatusOK)
+	events := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
+	checkOperationEvent(t, events, result.OperationID, state.OperationPending, 1)
 	for i, status := range []state.OperationStatus{state.OperationRunning, state.OperationSucceeded} {
 		update := state.OperationUpdate{Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: string(status), ExpectedVersion: int64(i + 1), Status: status}
 		if status == state.OperationSucceeded {
@@ -156,14 +164,80 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, status, int64(i+2))
+		checkOperationEvent(t, events, result.OperationID, status, int64(i+2))
 	}
+	checkEventStreamEnded(t, events)
+	terminal := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
+	checkOperationEvent(t, terminal, result.OperationID, state.OperationSucceeded, 3)
+	checkEventStreamEnded(t, terminal)
+
+	pending := operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/"+next.OperationID+"/events", bearer, http.StatusOK)
+	checkOperationEvent(t, pending, next.OperationID, state.OperationPending, 1)
+	stopServer()
+	checkEventStreamEnded(t, pending)
 }
 
 func TestCommandWithoutStateKeepsDiscoveryOnly(t *testing.T) {
-	client, endpoint := startDeployServer(t, "")
+	client, endpoint, _ := startDeployServer(t, "")
 	postDeployment(t, client, endpoint+"/v1/spaces/any/projects/any/deployments", "", "", "application/json", nil, http.StatusNotFound)
 	checkDeployBase(t, client, endpoint+"/v1/spaces/any/projects/any/deploy-base", "", http.StatusNotFound, 0, "")
 	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", "", http.StatusNotFound, "", 0)
+	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/unknown/events", "", http.StatusNotFound)
+}
+
+func operationEvents(t *testing.T, client *http.Client, method, url, auth string, status int) *bufio.Reader {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	if res.StatusCode != status {
+		t.Fatalf("HTTPS operation events status %d, want %d", res.StatusCode, status)
+	}
+	if status == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal("operation stream omitted the bearer challenge")
+	}
+	if status == http.StatusOK && (res.Header.Get("Content-Type") != "text/event-stream" || res.Header.Get("Cache-Control") != "no-store") {
+		t.Fatal("operation stream omitted the SSE headers")
+	}
+	return bufio.NewReader(res.Body)
+}
+
+func checkOperationEvent(t *testing.T, stream *bufio.Reader, id string, status state.OperationStatus, version int64) {
+	t.Helper()
+	event, err := stream.ReadString('\n')
+	if err != nil || strings.TrimSpace(event) != "event: operation" {
+		t.Fatalf("operation stream did not send a snapshot event: %v", err)
+	}
+	data, err := stream.ReadString('\n')
+	payload, ok := strings.CutPrefix(data, "data:")
+	if err != nil || !ok {
+		t.Fatalf("operation stream omitted the JSON payload: %v", err)
+	}
+	var snapshot api.OperationSnapshot
+	decoder := json.NewDecoder(strings.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&snapshot); err != nil || snapshot.OperationID != id || snapshot.Kind != "deploy" || snapshot.Status != string(status) || snapshot.Version != version {
+		t.Fatalf("operation event did not report %s at version %d", status, version)
+	}
+	if separator, err := stream.ReadString('\n'); err != nil || separator != "\n" {
+		t.Fatal("operation stream did not terminate the event")
+	}
+}
+
+func checkEventStreamEnded(t *testing.T, stream *bufio.Reader) {
+	t.Helper()
+	if _, err := stream.ReadByte(); err != io.EOF {
+		t.Fatalf("operation stream did not close cleanly: %v", err)
+	}
 }
 
 func checkOperationStatus(t *testing.T, client *http.Client, url, auth string, status int, progress state.OperationStatus, version int64) {
@@ -246,7 +320,7 @@ func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status
 	}
 }
 
-func startDeployServer(t *testing.T, statePath string) (*http.Client, string) {
+func startDeployServer(t *testing.T, statePath string) (*http.Client, string, context.CancelFunc) {
 	t.Helper()
 	cert, key, client := commandTLSFixture(t)
 	reader, writer := io.Pipe()
@@ -281,14 +355,14 @@ func startDeployServer(t *testing.T, statePath string) (*http.Client, string) {
 	case line := <-lines:
 		for _, word := range strings.Fields(line) {
 			if strings.HasPrefix(word, "https://") {
-				return client, word
+				return client, word, cancel
 			}
 		}
 		t.Fatal("server did not announce an HTTPS endpoint")
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not announce readiness")
 	}
-	return nil, ""
+	return nil, "", nil
 }
 
 func postDeployment(t *testing.T, client *http.Client, url, auth, key, contentType string, body []byte, want int) (http.Header, []byte) {

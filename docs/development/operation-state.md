@@ -120,6 +120,23 @@ IDs and internal operations return `404` after authentication.
 The Go client's `Operation` method reads this snapshot. The CLI uses it for
 [`chmura operation inspect`](../cli.md#inspect-a-deploy-operation).
 
+## HTTPS operation events
+
+`GET /v1/operations/{operation}/events` uses the same Bearer credential and
+accepted deploy IDs as the snapshot endpoint. A successful response is
+`text/event-stream` with `Cache-Control: no-store`. Each `operation` event
+contains the snapshot as JSON in its `data` field.
+
+The server sends the current snapshot when the stream opens, then reads durable
+progress every 500 ms and sends a new snapshot when its version advances.
+Intermediate versions can be skipped. Each new connection starts with the
+current snapshot. A comment keeps an idle stream active every 15 seconds.
+
+The stream closes after sending a `succeeded`, `failed`, or `canceled`
+snapshot. Client disconnect and server shutdown also stop streaming. If a
+connection ends before a terminal snapshot, the last event is the last observed
+state. The client can reconnect for the current snapshot.
+
 ## Limits and next increments
 
 Recorded progress/results alone carry no worker lease, revision admission or
