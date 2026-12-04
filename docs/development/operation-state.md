@@ -117,6 +117,9 @@ terminal result data, and internal operations remain private.
 Missing or invalid credentials return `401` with a Bearer challenge. Unknown
 IDs and internal operations return `404` after authentication.
 
+The Go client's `Operation` method reads this snapshot. The CLI uses it for
+[`chmura operation inspect`](../cli.md#inspect-a-deploy-operation).
+
 ## Limits and next increments
 
 Recorded progress/results alone carry no worker lease, revision admission or

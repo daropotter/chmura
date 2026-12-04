@@ -331,6 +331,21 @@ limit, checked before submission. A revision conflict exits `3`.
 Ctrl+C exits `130`. An interrupted submission can already have been accepted,
 and each new invocation starts a new submission with a fresh base and key.
 
+## Inspect a deploy operation
+
+Use the operation ID returned by `chmura deploy --detach` with the same
+installation endpoint, `CHMURA_TOKEN`, and certificate trust.
+
+```bash
+chmura operation inspect op_71f28a --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem
+```
+
+The command prints the operation ID, kind, current recorded status, and
+operation version. The exit code reports whether inspection succeeded. Reading
+a `failed` or `canceled` operation successfully exits `0`. Each invocation reads
+one snapshot.
+
 ## Command reference
 
 High-level shortcuts:

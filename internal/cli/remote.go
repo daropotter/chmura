@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -52,6 +53,14 @@ func newRemoteInspectCmd() *cobra.Command {
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "installation HTTPS endpoint")
 	cmd.Flags().StringVar(&caFile, "ca-cert", "", "PEM CA certificates to trust in addition to system roots")
 	return cmd
+}
+
+func installationToken() (string, error) {
+	token := os.Getenv("CHMURA_TOKEN")
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return "", &usageError{errors.New("set CHMURA_TOKEN to the administrator bearer token")}
+	}
+	return token, nil
 }
 
 func installationHTTPClient(caFile string) (*http.Client, error) {

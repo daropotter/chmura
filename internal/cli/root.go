@@ -53,6 +53,7 @@ orchestrator underneath.`,
 	root.AddCommand(newInitCmd())
 	root.AddCommand(newRemoteCmd())
 	root.AddCommand(newDeployCmd())
+	root.AddCommand(newOperationCmd())
 	return root
 }
 

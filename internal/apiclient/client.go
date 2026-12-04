@@ -26,6 +26,16 @@ type Client struct {
 	http   *http.Client
 }
 
+// HTTPStatusError reports an unexpected response status from an API request.
+type HTTPStatusError struct {
+	StatusCode int
+	operation  string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d %s", e.operation, e.StatusCode, http.StatusText(e.StatusCode))
+}
+
 // New accepts an HTTPS endpoint, optionally under a reverse-proxy path prefix.
 // Credentials, queries and fragments are rejected without echoing their values.
 func New(endpoint string, transport *http.Client) (*Client, error) {
@@ -81,6 +91,39 @@ func (c *Client) Info(ctx context.Context) (api.Info, error) {
 		return info, errors.New("installation handshake is missing its features list")
 	}
 	return info, nil
+}
+
+func (c *Client) newAuthenticatedRequest(ctx context.Context, method, token string, body io.Reader, path ...string) (*http.Request, error) {
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return nil, errors.New("a bearer token is required")
+	}
+	segments := make([]string, len(path))
+	for i, segment := range path {
+		segments[i] = url.PathEscape(segment)
+	}
+	endpoint, err := url.JoinPath(c.apiURL, segments...)
+	if err != nil {
+		return nil, errors.New("invalid API endpoint path")
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, errors.New("could not create authenticated request")
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	return request, nil
+}
+
+func (c *Client) doJSON(request *http.Request, operation string, expectedStatus int, result any) error {
+	response, err := c.http.Do(request)
+	if err != nil {
+		return requestError(operation, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != expectedStatus {
+		return &HTTPStatusError{StatusCode: response.StatusCode, operation: operation}
+	}
+	return readJSONResponse(response, operation, result)
 }
 
 func readJSONResponse(response *http.Response, operation string, result any) error {
