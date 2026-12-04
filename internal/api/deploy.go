@@ -1,5 +1,12 @@
 package api
 
+// DeployBase describes the project's current desired selection. An existing
+// project with no selection has version zero and an empty revision ID.
+type DeployBase struct {
+	Version    int64  `json:"base-version"`
+	RevisionID string `json:"base-revision-id"`
+}
+
 // DeployRequest submits YAML with an explicitly supplied base version. Version
 // zero and an empty base revision ID specify an existing project with no head.
 type DeployRequest struct {

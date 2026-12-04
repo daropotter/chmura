@@ -41,13 +41,16 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, endpoint := startDeployServer(t, path)
-	url := endpoint + "/v1/spaces/" + space.ID + "/projects/" + project.ID + "/deployments"
+	projectURL := endpoint + "/v1/spaces/" + space.ID + "/projects/" + project.ID
+	url := projectURL + "/deployments"
+	baseURL := projectURL + "/deploy-base"
 
 	body, err := json.Marshal(map[string]any{"base-version": 0, "manifest": apiDeployManifest})
 	if err != nil {
 		t.Fatal(err)
 	}
 	bearer := "Bearer " + string(token)
+	checkDeployBase(t, client, baseURL, bearer, http.StatusUnauthorized, 0, "")
 	if resp, _ := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusUnauthorized); resp.Get("WWW-Authenticate") != "Bearer" {
 		t.Fatal("uninitialized server omitted the bearer challenge")
 	}
@@ -56,6 +59,10 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatalf("bootstrap exited %d", code)
 	}
 	wrongToken := writeBootstrapFixture(t, filepath.Join(dir, "unregistered"))
+	checkDeployBase(t, client, baseURL, "", http.StatusUnauthorized, 0, "")
+	checkDeployBase(t, client, baseURL, "Bearer "+string(wrongToken), http.StatusUnauthorized, 0, "")
+	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, 0, "")
+	checkDeployBase(t, client, endpoint+"/v1/spaces/"+space.ID+"/projects/missing/deploy-base", bearer, http.StatusNotFound, 0, "")
 	for _, tc := range []struct {
 		name, auth, key, contentType string
 		body                         []byte
@@ -99,6 +106,8 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil || head.OperationID != result.OperationID || head.Version != 1 {
 		t.Fatalf("HTTP acceptance did not persist selection: %+v error=%v", head, err)
 	}
+	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, head.Version, head.RevisionID)
+	checkDeployBase(t, client, endpoint+"/v1/spaces/another-space/projects/"+project.ID+"/deploy-base", bearer, http.StatusNotFound, 0, "")
 	postDeployment(t, client, url, bearer, "stale", "application/json", body, http.StatusConflict)
 	nextBody, err := json.Marshal(map[string]any{
 		"base-version": head.Version, "base-revision-id": head.RevisionID, "manifest": apiDeployManifest,
@@ -111,6 +120,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil || nextHead.Version != 2 || nextHead.BaseRevisionID != head.RevisionID {
 		t.Fatalf("HTTP acceptance did not advance selection: %+v error=%v", nextHead, err)
 	}
+	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
 	_, replay := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusAccepted)
 	var repeated receipt
 	if err := json.Unmarshal(replay, &repeated); err != nil || repeated != result {
@@ -121,6 +131,45 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 func TestCommandWithoutStateKeepsDiscoveryOnly(t *testing.T) {
 	client, endpoint := startDeployServer(t, "")
 	postDeployment(t, client, endpoint+"/v1/spaces/any/projects/any/deployments", "", "", "application/json", nil, http.StatusNotFound)
+	checkDeployBase(t, client, endpoint+"/v1/spaces/any/projects/any/deploy-base", "", http.StatusNotFound, 0, "")
+}
+
+func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status int, version int64, revisionID string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != status {
+		t.Fatalf("HTTPS deploy base status %d, want %d", res.StatusCode, status)
+	}
+	if status == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal("deploy base omitted the bearer challenge")
+	}
+	if status != http.StatusOK {
+		return
+	}
+	if !strings.Contains(res.Header.Get("Cache-Control"), "no-store") {
+		t.Fatal("deploy base response can be stored in a cache")
+	}
+	var base struct {
+		Version    *int64  `json:"base-version"`
+		RevisionID *string `json:"base-revision-id"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&base); err != nil {
+		t.Fatal("invalid deploy base response")
+	}
+	if base.Version == nil || base.RevisionID == nil || *base.Version != version || *base.RevisionID != revisionID {
+		t.Fatalf("deploy base did not return version %d and revision %q", version, revisionID)
+	}
 }
 
 func startDeployServer(t *testing.T, statePath string) (*http.Client, string) {

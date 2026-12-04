@@ -15,20 +15,37 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
-// AdminDeployStore verifies the built-in administrator and accepts deploys.
+// AdminDeployStore verifies the built-in administrator and serves deploys.
 type AdminDeployStore interface {
 	DeployStore
 	AuthenticateAdmin(context.Context, [32]byte) (state.Admin, error)
+	CurrentRevision(context.Context, string, string) (state.RevisionSelection, error)
 }
 
-// RegisterDeployRoute adds the stateful deploy endpoint. The bootstrapped
+// RegisterDeployRoutes adds the stateful deploy endpoints. The bootstrapped
 // administrator has installation-wide access to existing project targets.
-func RegisterDeployRoute(mux *http.ServeMux, store AdminDeployStore) {
-	mux.HandleFunc("POST /v1/spaces/{space}/projects/{project}/deployments", func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil {
-			writeDeployError(w, http.StatusBadRequest, "deploy requires HTTPS")
+func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
+	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/deploy-base", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !authorizeDeploy(w, r, store) {
 			return
 		}
+		ctx, spaceID, projectID := r.Context(), r.PathValue("space"), r.PathValue("project")
+		selection, err := store.CurrentRevision(ctx, spaceID, projectID)
+		if errors.Is(err, state.ErrNotFound) {
+			// Check whether the project exists and simply has no selection yet.
+			_, err = store.GetProject(ctx, spaceID, projectID)
+		}
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+			writeDeployError(w, http.StatusNotFound, "project not found in space")
+		case err != nil:
+			writeDeployError(w, http.StatusInternalServerError, "could not read deploy base")
+		default:
+			writeDeployJSON(w, http.StatusOK, api.DeployBase{Version: selection.Version, RevisionID: selection.RevisionID})
+		}
+	})
+	mux.HandleFunc("POST /v1/spaces/{space}/projects/{project}/deployments", func(w http.ResponseWriter, r *http.Request) {
 		if !authorizeDeploy(w, r, store) {
 			return
 		}
@@ -76,6 +93,10 @@ func RegisterDeployRoute(mux *http.ServeMux, store AdminDeployStore) {
 }
 
 func authorizeDeploy(w http.ResponseWriter, r *http.Request, store AdminDeployStore) bool {
+	if r.TLS == nil {
+		writeDeployError(w, http.StatusBadRequest, "deploy requires HTTPS")
+		return false
+	}
 	if headers := r.Header.Values("Authorization"); len(headers) == 1 {
 		scheme, token, _ := strings.Cut(headers[0], " ")
 		if strings.EqualFold(scheme, "Bearer") {
