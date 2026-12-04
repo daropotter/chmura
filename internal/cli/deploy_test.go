@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
@@ -165,6 +167,59 @@ func TestDeployRequiresExplicitInputs(t *testing.T) {
 	}
 	if requests.Load() != 0 {
 		t.Error("invalid deploy inputs caused an API request")
+	}
+}
+
+func TestDeployEnforcesEncodedRequestLimit(t *testing.T) {
+	t.Setenv("CHMURA_TOKEN", strings.Repeat("a", 64))
+	handler, err := server.NewHandler("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := int64(4)
+	base := api.DeployBase{Version: version, RevisionID: "rev_test"}
+	handler.HandleFunc("GET /v1/spaces/sp_test/projects/prj_test/deploy-base", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(base)
+	})
+	var submissions atomic.Int32
+	handler.HandleFunc("POST /v1/spaces/sp_test/projects/prj_test/deployments", func(w http.ResponseWriter, r *http.Request) {
+		submissions.Add(1)
+		if r.ContentLength > api.MaxDeployRequestBytes {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		if r.ContentLength != api.MaxDeployRequestBytes {
+			t.Error("test did not exercise the exact request limit")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(api.DeployAccepted{OperationID: "op_test", Status: "pending"})
+	})
+	fixture, ca := startDeployCLIServer(t, handler)
+	file := filepath.Join(t.TempDir(), "chmura.yaml")
+	args := []string{"deploy", "sp_test/prj_test", "--endpoint", fixture.URL, "--ca-cert", ca, "--file", file, "--detach"}
+	const declaration = deployManifest + "#"
+	encoded, err := json.Marshal(api.DeployRequest{BaseVersion: &version, BaseRevisionID: base.RevisionID, Manifest: declaration})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := api.MaxDeployRequestBytes - len(encoded)
+	// Each '<' in the YAML comment becomes six bytes in the JSON string.
+	atLimit := declaration + strings.Repeat("<", remaining/6) + strings.Repeat("x", remaining%6)
+	writeFile(t, file, atLimit)
+	var out, stderr bytes.Buffer
+	if code := Execute(args, &out, &stderr); code != ExitOK || strings.TrimSpace(out.String()) != "op_test" {
+		t.Fatalf("deploy at JSON size limit failed with exit %d", code)
+	}
+	writeFile(t, file, atLimit+"x")
+	out.Reset()
+	stderr.Reset()
+	if code := Execute(args, &out, &stderr); code != ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "size limit") {
+		t.Errorf("deploy above JSON size limit exited %d, want local size error", code)
+	}
+	if submissions.Load() != 1 {
+		t.Error("client attempted to submit oversized JSON")
 	}
 }
 

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -52,20 +54,13 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return &usageError{err}
 			}
-			ctx := cmd.Context()
-			if _, err := client.Info(ctx); err != nil {
-				return err
-			}
-			base, err := client.DeployBase(ctx, target, token)
-			if err != nil {
-				return err
-			}
 			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Deploy target %s/%s at %s\n", target.SpaceID, target.ProjectID, endpoint); err != nil {
 				return err
 			}
-			receipt, err := client.SubmitDeploy(ctx, target, token, rand.Text(), api.DeployRequest{
-				BaseVersion: &base.Version, BaseRevisionID: base.RevisionID, Manifest: declaration,
-			})
+			receipt, err := submitDeploy(cmd.Context(), client, target, token, declaration)
+			if errors.Is(err, apiclient.ErrDeployRequestTooLarge) {
+				return &usageError{err}
+			}
 			if err != nil {
 				return err
 			}
@@ -80,6 +75,21 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&manifestFile, "file", "f", "chmura.yaml", "project manifest to submit")
 	cmd.Flags().BoolVar(&detach, "detach", false, "return the operation ID on acceptance")
 	return cmd
+}
+
+func submitDeploy(ctx context.Context, client *apiclient.Client, target apiclient.DeployTarget, token, declaration string) (api.DeployAccepted, error) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	if _, err := client.Info(ctx); err != nil {
+		return api.DeployAccepted{}, err
+	}
+	base, err := client.DeployBase(ctx, target, token)
+	if err != nil {
+		return api.DeployAccepted{}, err
+	}
+	return client.SubmitDeploy(ctx, target, token, rand.Text(), api.DeployRequest{
+		BaseVersion: &base.Version, BaseRevisionID: base.RevisionID, Manifest: declaration,
+	})
 }
 
 func deployTarget(address string) (apiclient.DeployTarget, error) {

@@ -326,7 +326,8 @@ the manifest with a fresh idempotency key.
 
 `--detach` is required while operation watching is being implemented. The
 command prints the target to stderr before submission and prints the operation
-ID to stdout once the server accepts the deploy. A revision conflict exits `3`.
+ID to stdout once the server accepts the deploy. The JSON request has a 1 MiB
+limit, checked before submission. A revision conflict exits `3`.
 Ctrl+C exits `130`. An interrupted submission can already have been accepted,
 and each new invocation starts a new submission with a fresh base and key.
 
