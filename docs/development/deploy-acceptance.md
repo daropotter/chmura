@@ -46,6 +46,14 @@ checked when preparing execution.
 
 ### HTTPS submission
 
+Before a new submission, send
+`GET /v1/spaces/{space}/projects/{project}/deploy-base` with the bootstrap
+administrator's Bearer token and the same stable IDs used for the submission.
+The server returns `200 OK` with `base-version` and `base-revision-id` from
+the latest desired selection. An existing project with no selection returns
+version `0` and an empty revision ID. An unknown project or a project in a
+different space returns `404`. The response carries `Cache-Control: no-store`.
+
 `chmura-server serve --state` registers
 `POST /v1/spaces/{space}/projects/{project}/deployments`. Use the stable IDs of
 an existing space and project in the path. The bootstrap administrator has
@@ -57,10 +65,9 @@ access to all projects in the installation. The request requires these headers.
 
 Send one JSON object of up to 1 MiB containing the integer `base-version`,
 the `base-revision-id` string and the manifest YAML as the `manifest` string.
-For the first deploy, send `base-version` of `0` and omit `base-revision-id`
-or send an empty string. For subsequent deploys, supply the current version
-and revision ID. Reading that pair through the public API is a separate
-increment.
+Copy the base pair from the lookup into the submission. A client may omit
+`base-revision-id` when the version is `0`. If another deploy advances the
+desired selection between lookup and acceptance, the server returns `409`.
 
 The server returns `202 Accepted` and a JSON object with `operation-id` and
 `status`. Retry with the same target, key, base and manifest to retrieve the

@@ -34,6 +34,7 @@ The public protocol starts simple: HTTPS, JSON, a REST-like API, and
 Server-Sent Events for progress and logs.
 
 ```text
+GET  /v1/spaces/{space}/projects/{project}/deploy-base
 POST /v1/spaces/{space}/projects/{project}/deployments
 GET  /v1/operations/{operation}
 GET  /v1/operations/{operation}/events
@@ -109,9 +110,9 @@ reporting its listening address, keeps it open while serving, and closes it on
 exit. Existing records survive restarts. The parent directory must already
 exist; the operator owns file permissions and backups. Invalid paths or
 unsupported schema versions prevent startup. With `--state`, the server also
-accepts [deploy submissions](development/deploy-acceptance.md#https-submission)
-for existing projects. Submitters need the token of the administrator created
-by `chmura-server init`. Discovery works with or without `--state`.
+serves [deploy base lookups and submissions](development/deploy-acceptance.md#https-submission)
+for existing projects. Both endpoints require the token of the administrator
+created by `chmura-server init`. Discovery works with or without `--state`.
 
 ### Installation bootstrap
 
