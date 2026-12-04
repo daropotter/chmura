@@ -79,3 +79,11 @@ credential is missing or invalid, `400` for invalid input, `404` for an unknown
 target, and `409` for a stale base or a project or idempotency conflict.
 It returns `413` for a body over the size limit, `415` for an unsupported content
 type, and `500` for an unexpected backend error.
+
+The Go client exposes `DeployBase` and `SubmitDeploy`. Pass the same stable
+target and Bearer credential to both calls. For a new deploy, copy the base
+returned by `DeployBase` into the submission. If a submission loses its reply,
+reuse the exact submission and idempotency key. Unexpected HTTP responses
+return `*apiclient.HTTPStatusError` with the status code, such as `409` for a
+conflict. The client uses its existing HTTPS trust, timeout and redirect policy
+for both requests and bounds their JSON responses to 1 MiB.

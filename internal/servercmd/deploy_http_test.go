@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daropotter/chmura/internal/api"
+	"github.com/daropotter/chmura/internal/apiclient"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
 )
@@ -109,15 +111,23 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, head.Version, head.RevisionID)
 	checkDeployBase(t, client, endpoint+"/v1/spaces/another-space/projects/"+project.ID+"/deploy-base", bearer, http.StatusNotFound, 0, "")
 	postDeployment(t, client, url, bearer, "stale", "application/json", body, http.StatusConflict)
-	nextBody, err := json.Marshal(map[string]any{
-		"base-version": head.Version, "base-revision-id": head.RevisionID, "manifest": apiDeployManifest,
-	})
+	deployClient, err := apiclient.New(endpoint, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	postDeployment(t, client, url, bearer, "next", "application/json", nextBody, http.StatusAccepted)
+	target := apiclient.DeployTarget{SpaceID: space.ID, ProjectID: project.ID}
+	base, err := deployClient.DeployBase(ctx, target, string(token))
+	if err != nil || base.Version != head.Version || base.RevisionID != head.RevisionID {
+		t.Fatalf("Go client did not read the current deploy base: %v", err)
+	}
+	next, err := deployClient.SubmitDeploy(ctx, target, string(token), "next", api.DeployRequest{
+		BaseVersion: &base.Version, BaseRevisionID: base.RevisionID, Manifest: apiDeployManifest,
+	})
+	if err != nil {
+		t.Fatalf("Go client could not submit the next deploy: %v", err)
+	}
 	nextHead, err := store.CurrentRevision(ctx, space.ID, project.ID)
-	if err != nil || nextHead.Version != 2 || nextHead.BaseRevisionID != head.RevisionID {
+	if err != nil || nextHead.Version != 2 || nextHead.BaseRevisionID != head.RevisionID || nextHead.OperationID != next.OperationID {
 		t.Fatalf("HTTP acceptance did not advance selection: %+v error=%v", nextHead, err)
 	}
 	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
