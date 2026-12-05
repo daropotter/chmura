@@ -22,8 +22,9 @@ const maxResponseBytes = 1 << 20
 // Client is an installation client. The supplied HTTP client may provide
 // explicit CA trust; it is copied so redirect policy and timeouts stay local.
 type Client struct {
-	apiURL string
-	http   *http.Client
+	apiURL               string
+	http                 *http.Client
+	operationIdleTimeout time.Duration
 }
 
 // HTTPStatusError reports an unexpected response status from an API request.
@@ -56,7 +57,7 @@ func New(endpoint string, transport *http.Client) (*Client, error) {
 	}
 	// Keep each request on the chosen installation and preserve redirect statuses.
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{apiURL: apiURL, http: client}, nil
+	return &Client{apiURL: apiURL, http: client, operationIdleTimeout: operationStreamIdleTimeout}, nil
 }
 
 // Info discovers the installation and checks compatibility before further use.

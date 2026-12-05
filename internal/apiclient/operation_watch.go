@@ -50,11 +50,11 @@ func (c *Client) WatchOperation(ctx context.Context, id, token string, visit fun
 	if err != nil || mediaType != "text/event-stream" {
 		return api.OperationSnapshot{}, errors.New("operation watch must return an event stream")
 	}
-	timer.Reset(operationStreamIdleTimeout)
-	return readOperationEvents(ctx, response.Body, id, timer, visit)
+	timer.Reset(c.operationIdleTimeout)
+	return readOperationEvents(ctx, response.Body, id, timer, c.operationIdleTimeout, visit)
 }
 
-func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *time.Timer, visit func(api.OperationSnapshot) error) (api.OperationSnapshot, error) {
+func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *time.Timer, idleTimeout time.Duration, visit func(api.OperationSnapshot) error) (api.OperationSnapshot, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(nil, maxResponseBytes+len("data: \r\n"))
 	var event string
@@ -77,7 +77,7 @@ func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *
 			}
 			continue
 		}
-		timer.Reset(operationStreamIdleTimeout)
+		timer.Reset(idleTimeout)
 		if event == "operation" {
 			var snapshot api.OperationSnapshot
 			if err := json.Unmarshal([]byte(data.String()), &snapshot); err != nil || !validOperationSnapshot(snapshot, id) || snapshot.Version <= lastVersion {
