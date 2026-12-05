@@ -98,6 +98,23 @@ is pending and the selection is the latest for the project.
 
 An unknown or standalone operation returns `ErrNotFound`. A superseded or
 non-pending operation returns `ErrConflict`. The returned plan carries its
-operation version and revision selection so a worker can recheck both when
-claiming work. Preparation is read-only. Claiming work, placement, image
-resolution, and runtime execution are separate steps.
+operation version and revision selection. Preparation is read-only.
+
+## Start a prepared deploy
+
+`server.StartPreparedDeploy` passes the prepared versions and an explicit
+idempotency key to `Store.StartDeploy`. One immediate SQLite transaction
+checks the operation's project and space, acceptance receipts, revision ID and
+selection version. A fresh start also requires the latest desired selection
+and the expected pending operation version. It records `running` and the
+start receipt in the same commit. Use this entry point for the transition into
+`running` on atomically accepted deploys.
+
+Matching retries return the operation's current progress with `started=false`,
+including after a newer deploy or a terminal transition. A changed revision
+or version conflicts. An independent contender cannot start the same operation
+again. Start keys are hashed in a separate namespace from progress updates.
+After a lost response, repeat the same start request and key.
+
+The recorded start is a progress transition. Worker ownership, runtime
+fencing, placement and image resolution are separate contracts.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/apiclient"
+	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
 )
@@ -136,6 +137,19 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil || base.Version != head.Version || base.RevisionID != head.RevisionID {
 		t.Fatalf("Go client did not read the current deploy base: %v", err)
 	}
+	operationEvents(t, client, http.MethodHead, eventsURL, bearer, http.StatusOK)
+	events := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
+	checkOperationEvent(t, events, result.OperationID, state.OperationPending, 1)
+	prepared, err := server.PrepareDeploy(ctx, store, result.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, started, err := server.StartPreparedDeploy(ctx, store, prepared, "start")
+	if err != nil || !started {
+		t.Fatalf("start accepted deploy: started=%v, error=%v", started, err)
+	}
+	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationRunning, 2)
+	checkOperationEvent(t, events, result.OperationID, state.OperationRunning, 2)
 	next, err := deployClient.SubmitDeploy(ctx, target, string(token), "next", api.DeployRequest{
 		BaseVersion: &base.Version, BaseRevisionID: base.RevisionID, Manifest: apiDeployManifest,
 	})
@@ -149,23 +163,17 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
 	_, replay := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusAccepted)
 	var repeated receipt
-	if err := json.Unmarshal(replay, &repeated); err != nil || repeated != result {
-		t.Fatal("exact retry did not return the original receipt")
+	if err := json.Unmarshal(replay, &repeated); err != nil || repeated.OperationID != result.OperationID || repeated.Status != state.OperationRunning {
+		t.Fatal("exact retry did not return current progress for the original operation")
 	}
-	operationEvents(t, client, http.MethodHead, eventsURL, bearer, http.StatusOK)
-	events := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
-	checkOperationEvent(t, events, result.OperationID, state.OperationPending, 1)
-	for i, status := range []state.OperationStatus{state.OperationRunning, state.OperationSucceeded} {
-		update := state.OperationUpdate{Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: string(status), ExpectedVersion: int64(i + 1), Status: status}
-		if status == state.OperationSucceeded {
-			update.Result = []byte(`{"private":"worker-internal-data"}`)
-		}
-		if _, _, err := store.Update(ctx, update); err != nil {
-			t.Fatal(err)
-		}
-		checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, status, int64(i+2))
-		checkOperationEvent(t, events, result.OperationID, status, int64(i+2))
+	if _, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
+		Status: state.OperationSucceeded, Result: []byte(`{"private":"worker-internal-data"}`),
+	}); err != nil {
+		t.Fatal(err)
 	}
+	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationSucceeded, 3)
+	checkOperationEvent(t, events, result.OperationID, state.OperationSucceeded, 3)
 	checkEventStreamEnded(t, events)
 	terminal := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
 	checkOperationEvent(t, terminal, result.OperationID, state.OperationSucceeded, 3)
