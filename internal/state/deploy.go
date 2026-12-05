@@ -42,3 +42,14 @@ type DeployStart struct {
 	RevisionVersion  int64
 	IdempotencyKey   string
 }
+
+// DeployGenerationRequest binds the first generation of a slot to the
+// revision and running version of a guarded deploy. Generation.Intent is the
+// owner's canonical execution input. Generation.ExpectedVersion must be zero.
+type DeployGenerationRequest struct {
+	SpaceID          string
+	RevisionID       string
+	RevisionVersion  int64
+	OperationVersion int64
+	Generation       GenerationRequest
+}
