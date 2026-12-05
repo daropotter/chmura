@@ -46,11 +46,12 @@ func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOper
 	var lastWrite time.Time
 	for ctx.Err() == nil {
 		if progress.Version > lastVersion {
-			data, err := json.Marshal(operationSnapshot(progress))
+			snapshot := operationSnapshot(progress)
+			data, err := json.Marshal(snapshot)
 			if err != nil || writeEventFrame(w, controller, "event: operation\ndata: "+string(data)+"\n\n") != nil {
 				return
 			}
-			if terminalOperation(progress.Status) {
+			if snapshot.Terminal() {
 				return
 			}
 			lastVersion = progress.Version
@@ -71,15 +72,6 @@ func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOper
 				return
 			}
 		}
-	}
-}
-
-func terminalOperation(status state.OperationStatus) bool {
-	switch status {
-	case state.OperationSucceeded, state.OperationFailed, state.OperationCanceled:
-		return true
-	default:
-		return false
 	}
 }
 

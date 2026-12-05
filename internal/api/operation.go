@@ -13,6 +13,16 @@ type OperationSnapshot struct {
 	Version     int64  `json:"version"`
 }
 
+// Terminal reports whether the recorded operation can advance further.
+func (s OperationSnapshot) Terminal() bool {
+	switch s.Status {
+	case "succeeded", "failed", "canceled":
+		return true
+	default:
+		return false
+	}
+}
+
 // ValidOperationID checks that an opaque operation ID is one path segment.
 func ValidOperationID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`) &&

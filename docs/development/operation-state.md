@@ -137,6 +137,12 @@ snapshot. Client disconnect and server shutdown also stop streaming. If a
 connection ends before a terminal snapshot, the last event is the last observed
 state. The client can reconnect for the current snapshot.
 
+The Go client's `WatchOperation` checks the stream response and operation IDs,
+and visits each received snapshot in version order. It uses the client's
+ordinary connection deadline for response setup and a 45-second idle timeout
+between complete SSE frames. The CLI uses it for
+[`chmura operation watch`](../cli.md#watch-a-deploy-operation).
+
 ## Limits and next increments
 
 Recorded progress/results alone carry no worker lease, revision admission or

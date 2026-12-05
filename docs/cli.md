@@ -324,12 +324,14 @@ the installation needs additional certificate trust. The command reads
 It checks installation compatibility, reads the current deploy base and sends
 the manifest with a fresh idempotency key.
 
-`--detach` is required while operation watching is being implemented. The
-command prints the target to stderr before submission and prints the operation
+`--detach` is required for deploy submission. The command prints the target to
+stderr before submission and prints the operation
 ID to stdout once the server accepts the deploy. The JSON request has a 1 MiB
 limit, checked before submission. A revision conflict exits `3`.
 Ctrl+C exits `130`. An interrupted submission can already have been accepted,
 and each new invocation starts a new submission with a fresh base and key.
+Use [`chmura operation watch`](#watch-a-deploy-operation) to follow the returned
+operation ID.
 
 ## Inspect a deploy operation
 
@@ -345,6 +347,21 @@ The command prints the operation ID, kind, current recorded status, and
 operation version. The exit code reports whether inspection succeeded. Reading
 a `failed` or `canceled` operation successfully exits `0`. Each invocation reads
 one snapshot.
+
+## Watch a deploy operation
+
+Use the same ID, HTTPS endpoint, and `CHMURA_TOKEN` to follow recorded
+progress as it changes.
+
+```bash
+chmura operation watch op_71f28a --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem
+```
+
+The command prints the current snapshot and each newer snapshot it receives.
+It exits `0` for `succeeded` and `1` for `failed`, `canceled`, or a stream that
+ends before a terminal state. Ctrl+C ends the local watch with exit `130`.
+Each new watch starts with the latest state of the same operation.
 
 ## Command reference
 

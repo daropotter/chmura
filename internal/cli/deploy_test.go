@@ -59,6 +59,7 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 	}
 	server.RegisterDeployRoutes(handler, store)
 	server.RegisterOperationRoute(handler, store)
+	server.RegisterOperationEventsRoute(ctx, handler, store)
 	var handshakes atomic.Int32
 	fixture, ca := startDeployCLIServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/info" {
@@ -111,6 +112,17 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 		if !strings.Contains(out.String(), value) {
 			t.Errorf("operation inspection omitted %q", value)
 		}
+	}
+	if _, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "finish", ExpectedVersion: 2,
+		Status: state.OperationSucceeded, Result: []byte(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	stderr.Reset()
+	if code := Execute([]string{"operation", "watch", head.OperationID, "--endpoint", fixture.URL, "--ca-cert", ca}, &out, &stderr); code != ExitOK || !strings.Contains(out.String(), "succeeded") {
+		t.Fatalf("watch of a completed deploy exited %d without the expected outcome", code)
 	}
 }
 
