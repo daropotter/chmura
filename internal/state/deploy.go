@@ -20,3 +20,13 @@ type DeployAcceptance struct {
 	Operation Operation
 	Selection RevisionSelection
 }
+
+// PendingDeploy is the stored input for planning a currently selected deploy.
+// Its versions describe the read and confer no execution ownership.
+type PendingDeploy struct {
+	Project          Project
+	ClusterID        string
+	Selection        RevisionSelection
+	OperationVersion int64
+	Manifest         []byte
+}

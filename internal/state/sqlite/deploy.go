@@ -32,6 +32,39 @@ func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.Operati
 	return progress, nil
 }
 
+// GetPendingDeploy reads the accepted operation, its immutable revision and
+// its target at one point in time. The caller authorizes installation access.
+func (s *Store) GetPendingDeploy(ctx context.Context, id string) (state.PendingDeploy, error) {
+	var pending state.PendingDeploy
+	var status state.OperationStatus
+	var current bool
+	receiptKey := deployRecordKey(id)
+	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.name, p.space_id, sp.cluster_id,
+		s.revision_id, s.operation_id, s.version, s.base_revision_id, o.version, o.status, r.manifest,
+		NOT EXISTS (SELECT 1 FROM revision_selections newer WHERE newer.project_id = s.project_id AND newer.version > s.version)
+		FROM `+deployRevisionJoin+`
+		JOIN operations o ON o.id = s.operation_id AND o.scope = s.project_id
+		JOIN projects p ON p.id = s.project_id JOIN spaces sp ON sp.id = p.space_id
+		WHERE o.id = ? AND o.kind = 'deploy' AND s.key_hash = ? AND r.key_hash = ?`, id, receiptKey, receiptKey).
+		Scan(&pending.Project.ID, &pending.Project.Name, &pending.Project.SpaceID, &pending.ClusterID,
+			&pending.Selection.RevisionID, &pending.Selection.OperationID, &pending.Selection.Version, &pending.Selection.BaseRevisionID,
+			&pending.OperationVersion, &status, &pending.Manifest, &current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.PendingDeploy{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.PendingDeploy{}, fmt.Errorf("read pending deploy: %w", err)
+	}
+	if status != state.OperationPending {
+		return state.PendingDeploy{}, fmt.Errorf("deploy operation is %s: %w", status, state.ErrConflict)
+	}
+	if !current {
+		return state.PendingDeploy{}, fmt.Errorf("deploy revision is superseded: %w", state.ErrConflict)
+	}
+	pending.Selection.ProjectID = pending.Project.ID
+	return pending, nil
+}
+
 // AcceptDeploy commits a manifest, pending operation and desired selection
 // against the requested base in one transaction. An exact retry returns the
 // original acceptance with created=false, even after the head has moved. A
@@ -127,7 +160,7 @@ func replayDeploy(ctx context.Context, tx *sql.Tx, request state.DeployRequest, 
 	var selection state.RevisionSelection
 	var manifest []byte
 	err := tx.QueryRowContext(ctx, `SELECT s.project_id, s.revision_id, s.operation_id, s.version, s.base_revision_id, r.manifest
-		FROM revision_selections s JOIN revisions r ON r.project_id = s.project_id AND r.id = s.revision_id
+		FROM `+deployRevisionJoin+`
 		WHERE s.project_id = ? AND s.operation_id = ? AND s.key_hash = ? AND r.key_hash = ?`,
 		op.Scope, op.ID, receiptKey, receiptKey).
 		Scan(&selection.ProjectID, &selection.RevisionID, &selection.OperationID, &selection.Version, &selection.BaseRevisionID, &manifest)
@@ -142,6 +175,8 @@ func replayDeploy(ctx context.Context, tx *sql.Tx, request state.DeployRequest, 
 	}
 	return state.DeployAcceptance{Operation: op, Selection: selection}, nil
 }
+
+const deployRevisionJoin = `revision_selections s JOIN revisions r ON r.project_id = s.project_id AND r.id = s.revision_id`
 
 // The operation owns the client key. The prefix distinguishes the linked
 // receipts from the bare hexadecimal hashes used by standalone writes.

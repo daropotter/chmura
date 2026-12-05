@@ -39,24 +39,16 @@ func SubmitDeploy(ctx context.Context, store DeployStore, request DeploySubmissi
 	if err := ctx.Err(); err != nil {
 		return state.DeployAcceptance{}, false, err
 	}
-	project, err := manifest.Parse(request.Manifest)
+	project, err := parseDeployManifest(request.Manifest)
 	if err != nil {
-		return state.DeployAcceptance{}, false, fmt.Errorf("%w: %w", ErrInvalidDeployManifest, err)
+		return state.DeployAcceptance{}, false, err
 	}
 	target, err := store.GetProject(ctx, request.SpaceID, request.ProjectID)
 	if err != nil {
 		return state.DeployAcceptance{}, false, err
 	}
-	if project.Name != target.Name {
-		return state.DeployAcceptance{}, false, fmt.Errorf("manifest project %q does not match target %q: %w", project.Name, target.Name, state.ErrConflict)
-	}
-	if len(project.Applications) != 1 {
-		return state.DeployAcceptance{}, false, fmt.Errorf("%w: deploy requires exactly one application", ErrInvalidDeployManifest)
-	}
-	for name := range project.Applications {
-		if _, err := deployment.PlanInstance(project, name); err != nil {
-			return state.DeployAcceptance{}, false, fmt.Errorf("%w: %w", ErrInvalidDeployManifest, err)
-		}
+	if _, err := planDeploy(project, target.Name); err != nil {
+		return state.DeployAcceptance{}, false, err
 	}
 	// JSON-style quoting preserves string values that resemble YAML scalars.
 	canonical, err := yaml.MarshalWithOptions(project, yaml.JSON())
@@ -67,4 +59,30 @@ func SubmitDeploy(ctx context.Context, store DeployStore, request DeploySubmissi
 		SpaceID: request.SpaceID, ProjectID: request.ProjectID, IdempotencyKey: request.IdempotencyKey,
 		ExpectedVersion: request.ExpectedVersion, ExpectedRevisionID: request.ExpectedRevisionID, Manifest: canonical,
 	})
+}
+
+func parseDeployManifest(data []byte) (*manifest.Project, error) {
+	project, err := manifest.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDeployManifest, err)
+	}
+	return project, nil
+}
+
+func planDeploy(project *manifest.Project, projectName string) (*deployment.InstancePlan, error) {
+	if project.Name != projectName {
+		return nil, fmt.Errorf("manifest project %q does not match target %q: %w", project.Name, projectName, state.ErrConflict)
+	}
+	if len(project.Applications) != 1 {
+		return nil, fmt.Errorf("%w: deploy requires exactly one application", ErrInvalidDeployManifest)
+	}
+	var application string
+	for name := range project.Applications {
+		application = name
+	}
+	plan, err := deployment.PlanInstance(project, application)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDeployManifest, err)
+	}
+	return plan, nil
 }

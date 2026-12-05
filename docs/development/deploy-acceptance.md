@@ -87,3 +87,17 @@ reuse the exact submission and idempotency key. Unexpected HTTP responses
 return `*apiclient.HTTPStatusError` with the status code, such as `409` for a
 conflict. The client uses its existing HTTPS trust, timeout and redirect policy
 for both requests and bounds their JSON responses to 1 MiB.
+
+## Prepare a pending deploy for execution
+
+`server.PrepareDeploy` reads an accepted operation by ID and rebuilds the
+portable instance plan from its immutable revision using the submission
+validator. One SQLite read ties together the operation, both acceptance
+receipts, the registered project and its cluster. It also checks the operation
+is pending and the selection is the latest for the project.
+
+An unknown or standalone operation returns `ErrNotFound`. A superseded or
+non-pending operation returns `ErrConflict`. The returned plan carries its
+operation version and revision selection so a worker can recheck both when
+claiming work. Preparation is read-only. Claiming work, placement, image
+resolution, and runtime execution are separate steps.
