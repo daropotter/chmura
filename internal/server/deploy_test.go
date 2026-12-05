@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/daropotter/chmura/internal/deployment"
-	"github.com/daropotter/chmura/internal/manifest"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
@@ -73,17 +72,6 @@ func TestSubmitDeployStoresReplayableManifest(t *testing.T) {
 	if err != nil || bytes.Equal(revision.Manifest, request.Manifest) {
 		t.Fatalf("expected normalized snapshot: %q, error=%v", revision.Manifest, err)
 	}
-	parsed, err := manifest.Parse(revision.Manifest)
-	if err != nil {
-		t.Fatalf("saved manifest cannot be parsed again: %v", err)
-	}
-	plan, err := deployment.PlanInstance(parsed, "123")
-	if err != nil || plan.ProjectName != project.Name || plan.Image != "ghcr.io/acme/web:v1" ||
-		plan.Readiness != deployment.ReadinessChecked || plan.Ports["web"].Visibility != "project" ||
-		plan.Health.Check == nil || plan.Health.Check.HTTP == nil || plan.Health.Check.HTTP.Path != "/ready" ||
-		time.Duration(plan.Health.Check.Timeout) != 2*time.Second {
-		t.Fatalf("saved manifest changed plan: %+v, error=%v", plan, err)
-	}
 
 	// Even after reopening, YAML formatting and equivalent scalar values should
 	// not turn a retry into a different operation.
@@ -95,9 +83,21 @@ func TestSubmitDeployStoresReplayableManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	prepared, err := server.PrepareDeploy(ctx, store, first.Operation.ID)
+	if err != nil || prepared.Project != project || prepared.ClusterID != cluster.ID || prepared.Selection != first.Selection || prepared.OperationVersion != first.Operation.Version {
+		t.Fatalf("prepare persisted deploy: %+v, error=%v", prepared, err)
+	}
+	plan := prepared.Plan
+	if plan.ProjectName != project.Name || plan.ApplicationName != "123" || plan.Image != "ghcr.io/acme/web:v1" ||
+		plan.Readiness != deployment.ReadinessChecked || plan.Ports["web"].Visibility != "project" ||
+		plan.Health.Check == nil || plan.Health.Check.HTTP == nil || plan.Health.Check.HTTP.Path != "/ready" ||
+		time.Duration(plan.Health.Check.Timeout) != 2*time.Second {
+		t.Fatalf("saved manifest changed plan: %+v", plan)
+	}
 	request.Manifest = []byte(reformattedDeployYAML)
 	replay, created, err := server.SubmitDeploy(ctx, store, request)
-	if err != nil || created || replay.Operation.ID != first.Operation.ID || replay.Selection != first.Selection {
+	if err != nil || created || replay.Operation.ID != first.Operation.ID || replay.Selection != first.Selection ||
+		replay.Operation.Status != state.OperationPending || replay.Operation.Version != first.Operation.Version {
 		t.Fatalf("retry after reopen: %+v, created=%v, error=%v", replay, created, err)
 	}
 	request.Manifest = []byte(strings.Replace(reformattedDeployYAML, "web:v1", "web:v2", 1))
@@ -115,6 +115,40 @@ func TestSubmitDeployStoresReplayableManifest(t *testing.T) {
 	next, created, err := server.SubmitDeploy(ctx, store, request)
 	if err != nil || !created || next.Selection.Version != 2 || next.Selection.BaseRevisionID != first.Selection.RevisionID {
 		t.Fatalf("deploy with refreshed base: %+v, created=%v, error=%v", next, created, err)
+	}
+	if _, err := server.PrepareDeploy(ctx, store, first.Operation.ID); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("superseded deploy preparation error = %v, want conflict", err)
+	}
+	newPlan, err := server.PrepareDeploy(ctx, store, next.Operation.ID)
+	if err != nil || newPlan.Selection != next.Selection || newPlan.Plan.Image != "ghcr.io/acme/web:v2" {
+		t.Fatalf("prepare newer deploy: %+v, error=%v", newPlan, err)
+	}
+	if _, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: next.Operation.ID, IdempotencyKey: "start", ExpectedVersion: next.Operation.Version, Status: state.OperationRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.PrepareDeploy(ctx, store, next.Operation.ID); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("running deploy preparation error = %v, want conflict", err)
+	}
+	standalone, _, err := store.Accept(ctx, state.Submission{Scope: project.ID, Kind: "deploy", IdempotencyKey: "standalone", Intent: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"unknown", standalone.ID} {
+		if _, err := server.PrepareDeploy(ctx, store, id); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("unlinked deploy preparation error = %v, want not found", err)
+		}
+	}
+	invalid, _, err := store.AcceptDeploy(ctx, state.DeployRequest{
+		SpaceID: space.ID, ProjectID: project.ID, IdempotencyKey: "invalid-snapshot",
+		ExpectedVersion: next.Selection.Version, ExpectedRevisionID: next.Selection.RevisionID, Manifest: []byte("version: ["),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.PrepareDeploy(ctx, store, invalid.Operation.ID); !errors.Is(err, server.ErrInvalidDeployManifest) {
+		t.Fatalf("invalid stored manifest preparation error = %v", err)
 	}
 }
 
