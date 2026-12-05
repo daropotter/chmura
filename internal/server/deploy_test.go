@@ -119,14 +119,15 @@ func TestSubmitDeployStoresReplayableManifest(t *testing.T) {
 	if _, err := server.PrepareDeploy(ctx, store, first.Operation.ID); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("superseded deploy preparation error = %v, want conflict", err)
 	}
+	if _, started, err := server.StartPreparedDeploy(ctx, store, prepared, "start"); !errors.Is(err, state.ErrConflict) || started {
+		t.Fatalf("start superseded plan: started=%v, error=%v", started, err)
+	}
 	newPlan, err := server.PrepareDeploy(ctx, store, next.Operation.ID)
 	if err != nil || newPlan.Selection != next.Selection || newPlan.Plan.Image != "ghcr.io/acme/web:v2" {
 		t.Fatalf("prepare newer deploy: %+v, error=%v", newPlan, err)
 	}
-	if _, _, err := store.Update(ctx, state.OperationUpdate{
-		Scope: project.ID, OperationID: next.Operation.ID, IdempotencyKey: "start", ExpectedVersion: next.Operation.Version, Status: state.OperationRunning,
-	}); err != nil {
-		t.Fatal(err)
+	if got, started, err := server.StartPreparedDeploy(ctx, store, newPlan, "start"); err != nil || !started || got.Status != state.OperationRunning {
+		t.Fatalf("start current plan: started=%v, error=%v", started, err)
 	}
 	if _, err := server.PrepareDeploy(ctx, store, next.Operation.ID); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("running deploy preparation error = %v, want conflict", err)

@@ -99,10 +99,13 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Update(ctx, state.OperationUpdate{
-		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "start", ExpectedVersion: 1, Status: state.OperationRunning,
-	}); err != nil {
+	prepared, err := server.PrepareDeploy(ctx, store, head.OperationID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	running, started, err := server.StartPreparedDeploy(ctx, store, prepared, "start")
+	if err != nil || !started {
+		t.Fatalf("start accepted deploy: started=%v, error=%v", started, err)
 	}
 	var out, stderr bytes.Buffer
 	if code := Execute([]string{"operation", "inspect", head.OperationID, "--endpoint", fixture.URL, "--ca-cert", ca}, &out, &stderr); code != ExitOK {
@@ -114,7 +117,7 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 		}
 	}
 	if _, _, err := store.Update(ctx, state.OperationUpdate{
-		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "finish", ExpectedVersion: 2,
+		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
 		Status: state.OperationSucceeded, Result: []byte(`{}`),
 	}); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,11 @@ import (
 // This records the owner's decision; it neither authorizes runtime I/O nor
 // establishes worker ownership. A terminal result never changes or resumes.
 func (s *Store) Update(ctx context.Context, request state.OperationUpdate) (state.Operation, bool, error) {
-	op, changed, err := s.update(ctx, request)
+	return s.updateOperation(ctx, request, nil)
+}
+
+func (s *Store) updateOperation(ctx context.Context, request state.OperationUpdate, start *state.DeployStart) (state.Operation, bool, error) {
+	op, changed, err := s.update(ctx, request, start)
 	// SQLite may return SQLITE_BUSY rather than the expired context when
 	// BEGIN IMMEDIATE finishes waiting. Keep cancellation's caller meaning.
 	if err != nil && ctx.Err() != nil {
@@ -29,7 +33,7 @@ func (s *Store) Update(ctx context.Context, request state.OperationUpdate) (stat
 	return op, changed, err
 }
 
-func (s *Store) update(ctx context.Context, request state.OperationUpdate) (state.Operation, bool, error) {
+func (s *Store) update(ctx context.Context, request state.OperationUpdate, start *state.DeployStart) (state.Operation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err
 	}
@@ -53,6 +57,15 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate) (stat
 	}
 	key := sha256.Sum256([]byte(request.IdempotencyKey))
 	keyHash := hex.EncodeToString(key[:])
+	current := true
+	if start != nil {
+		current, err = deployStartSelectionCurrent(ctx, tx, op, *start)
+		if err != nil {
+			return state.Operation{}, false, err
+		}
+		// Keep start receipts distinct from ordinary progress updates.
+		keyHash = "deploy-start:" + keyHash
+	}
 	var version int64
 	var status state.OperationStatus
 	var result []byte
@@ -70,8 +83,13 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate) (stat
 	if !errors.Is(err, sql.ErrNoRows) {
 		return state.Operation{}, false, fmt.Errorf("read operation update receipt: %w", err)
 	}
-	if op.Version != request.ExpectedVersion || !canAdvance(op.Status, request.Status) {
+	if !current || op.Version != request.ExpectedVersion || !canAdvance(op.Status, request.Status) {
 		return state.Operation{}, false, state.ErrConflict
+	}
+	if start == nil && request.Status == state.OperationRunning && op.Kind == "deploy" {
+		if err := requireGuardedDeployStart(ctx, tx, op); err != nil {
+			return state.Operation{}, false, err
+		}
 	}
 	result = bytes.Clone(request.Result)
 	if result == nil {

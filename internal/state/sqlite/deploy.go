@@ -41,7 +41,7 @@ func (s *Store) GetPendingDeploy(ctx context.Context, id string) (state.PendingD
 	receiptKey := deployRecordKey(id)
 	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.name, p.space_id, sp.cluster_id,
 		s.revision_id, s.operation_id, s.version, s.base_revision_id, o.version, o.status, r.manifest,
-		NOT EXISTS (SELECT 1 FROM revision_selections newer WHERE newer.project_id = s.project_id AND newer.version > s.version)
+		`+deploySelectionIsCurrent+`
 		FROM `+deployRevisionJoin+`
 		JOIN operations o ON o.id = s.operation_id AND o.scope = s.project_id
 		JOIN projects p ON p.id = s.project_id JOIN spaces sp ON sp.id = p.space_id
@@ -177,6 +177,7 @@ func replayDeploy(ctx context.Context, tx *sql.Tx, request state.DeployRequest, 
 }
 
 const deployRevisionJoin = `revision_selections s JOIN revisions r ON r.project_id = s.project_id AND r.id = s.revision_id`
+const deploySelectionIsCurrent = `NOT EXISTS (SELECT 1 FROM revision_selections newer WHERE newer.project_id = s.project_id AND newer.version > s.version)`
 
 // The operation owns the client key. The prefix distinguishes the linked
 // receipts from the bare hexadecimal hashes used by standalone writes.
