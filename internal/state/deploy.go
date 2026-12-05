@@ -30,3 +30,15 @@ type PendingDeploy struct {
 	OperationVersion int64
 	Manifest         []byte
 }
+
+// DeployStart identifies a prepared deploy and the versions observed before
+// attempting to start it. The caller authorizes the project in SpaceID.
+type DeployStart struct {
+	SpaceID          string
+	ProjectID        string
+	OperationID      string
+	OperationVersion int64
+	RevisionID       string
+	RevisionVersion  int64
+	IdempotencyKey   string
+}
