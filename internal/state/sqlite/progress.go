@@ -59,12 +59,14 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate, start
 	keyHash := hex.EncodeToString(key[:])
 	current := true
 	if start != nil {
-		current, err = deployStartSelectionCurrent(ctx, tx, op, *start)
+		current, err = acceptedDeploySelectionCurrent(ctx, tx, start.SpaceID, state.RevisionSelection{
+			ProjectID: op.Scope, OperationID: op.ID, RevisionID: start.RevisionID, Version: start.RevisionVersion,
+		})
 		if err != nil {
 			return state.Operation{}, false, err
 		}
 		// Keep start receipts distinct from ordinary progress updates.
-		keyHash = "deploy-start:" + keyHash
+		keyHash = deployStartKeyPrefix + keyHash
 	}
 	var version int64
 	var status state.OperationStatus
@@ -87,8 +89,12 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate, start
 		return state.Operation{}, false, state.ErrConflict
 	}
 	if start == nil && request.Status == state.OperationRunning && op.Kind == "deploy" {
-		if err := requireGuardedDeployStart(ctx, tx, op); err != nil {
+		accepted, err := isAcceptedDeploy(ctx, tx, op.Scope, op.ID)
+		if err != nil {
 			return state.Operation{}, false, err
+		}
+		if accepted {
+			return state.Operation{}, false, fmt.Errorf("accepted deploy requires a guarded start: %w", state.ErrConflict)
 		}
 	}
 	result = bytes.Clone(request.Result)

@@ -21,14 +21,14 @@ import (
 // A canceled/lost response can follow commit; retry the same request to recover.
 // Admission is not runtime execution permission, a lease or physical fencing.
 func (s *Store) AdmitGeneration(ctx context.Context, request state.GenerationRequest) (state.Generation, bool, error) {
-	generation, created, err := s.admitGeneration(ctx, request, "")
+	generation, created, err := s.admitGeneration(ctx, request, "", nil)
 	if err != nil && ctx.Err() != nil {
 		return state.Generation{}, false, ctx.Err()
 	}
 	return generation, created, err
 }
 
-func (s *Store) admitGeneration(ctx context.Context, request state.GenerationRequest, restartPrevious string) (state.Generation, bool, error) {
+func (s *Store) admitGeneration(ctx context.Context, request state.GenerationRequest, restartPrevious string, deploy *state.DeployGenerationRequest) (state.Generation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Generation{}, false, err
 	}
@@ -42,8 +42,18 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 		return state.Generation{}, false, fmt.Errorf("begin generation admission: %w", err)
 	}
 	defer tx.Rollback()
+	currentDeploy := true
+	if deploy != nil {
+		currentDeploy, err = checkDeployGeneration(ctx, tx, *deploy)
+		if err != nil {
+			return state.Generation{}, false, err
+		}
+	}
 	key := sha256.Sum256([]byte(request.IdempotencyKey))
 	keyHash := hex.EncodeToString(key[:])
+	if deploy != nil {
+		keyHash = "deploy-generation:" + keyHash
+	}
 	stored, err := scanGeneration(tx.QueryRowContext(ctx, `SELECT `+generationColumns+` FROM generations WHERE scope = ? AND slot_id = ? AND key_hash = ?`, request.Scope, request.SlotID, keyHash))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return state.Generation{}, false, fmt.Errorf("read generation admission: %w", err)
@@ -67,7 +77,9 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 		return head, false, nil
 	}
 	var status state.OperationStatus
-	err = tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE scope = ? AND id = ?`, request.Scope, request.OperationID).Scan(&status)
+	var kind string
+	var version int64
+	err = tx.QueryRowContext(ctx, `SELECT status, kind, version FROM operations WHERE scope = ? AND id = ?`, request.Scope, request.OperationID).Scan(&status, &kind, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.Generation{}, false, state.ErrNotFound
 	}
@@ -76,6 +88,22 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 	}
 	if status != state.OperationRunning {
 		return state.Generation{}, false, state.ErrConflict
+	}
+	if deploy != nil {
+		if !currentDeploy || version != deploy.OperationVersion {
+			return state.Generation{}, false, state.ErrConflict
+		}
+		if err := checkFirstDeployGeneration(ctx, tx, request); err != nil {
+			return state.Generation{}, false, err
+		}
+	} else if kind == "deploy" {
+		accepted, err := isAcceptedDeploy(ctx, tx, request.Scope, request.OperationID)
+		if err != nil {
+			return state.Generation{}, false, err
+		}
+		if accepted {
+			return state.Generation{}, false, fmt.Errorf("accepted deploy requires guarded generation admission: %w", state.ErrConflict)
+		}
 	}
 	head, err := scanGeneration(tx.QueryRowContext(ctx, currentGenerationQuery, request.Scope, request.SlotID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

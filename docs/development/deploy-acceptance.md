@@ -118,3 +118,17 @@ After a lost response, repeat the same start request and key.
 
 The recorded start is a progress transition. Worker ownership, runtime
 fencing, placement and image resolution are separate contracts.
+
+## Record the first slot generation
+
+`Store.AdmitDeployGeneration` records the execution input supplied by the
+owner as immutable generation intent. Its transaction verifies the accepted
+deploy revision ID and version, the guarded start receipt, and the current
+running operation version. A fresh admission also requires the latest project
+selection and a slot with no generations. The operation can admit one slot
+generation. Standalone operations and restarts keep their admission paths.
+
+An exact retry reads the current slot head with `created=false`, including
+after the operation finishes or a newer deploy advances the selection. The
+stored receipt binds the request's generation and canonical intent. The
+runtime owner must check currency and ownership before acting on the record.

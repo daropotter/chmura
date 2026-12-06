@@ -23,7 +23,7 @@ func (s *Store) AdmitRestart(ctx context.Context, request state.RestartAdmission
 	if strings.TrimSpace(request.PreviousGenerationID) == "" || request.ExpectedVersion <= 0 {
 		return state.Generation{}, false, errors.New("restart admission requires a predecessor and positive expected slot version")
 	}
-	generation, created, err := s.admitGeneration(ctx, request.GenerationRequest, request.PreviousGenerationID)
+	generation, created, err := s.admitGeneration(ctx, request.GenerationRequest, request.PreviousGenerationID, nil)
 	if err != nil && ctx.Err() != nil {
 		return state.Generation{}, false, ctx.Err()
 	}
