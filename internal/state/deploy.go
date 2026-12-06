@@ -53,3 +53,12 @@ type DeployGenerationRequest struct {
 	OperationVersion int64
 	Generation       GenerationRequest
 }
+
+// DeployGenerationSelection identifies the authorized deploy generation to read.
+type DeployGenerationSelection struct {
+	SpaceID      string
+	ProjectID    string
+	SlotID       string
+	GenerationID string
+	OperationID  string
+}
