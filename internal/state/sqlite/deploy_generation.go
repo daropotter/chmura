@@ -10,6 +10,40 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
+const deployGenerationKeyPrefix = "deploy-generation:"
+
+// GetCurrentDeployGeneration reads the admitted generation, its running
+// operation and both desired heads in one SQLite snapshot. The caller must
+// provide authorization and serialize execution with conflicting actions.
+func (s *Store) GetCurrentDeployGeneration(ctx context.Context, selection state.DeployGenerationSelection) (state.Generation, error) {
+	var generation state.Generation
+	var status state.OperationStatus
+	var currentRevision, currentGeneration bool
+	key := deployRecordKey(selection.OperationID)
+	err := s.db.QueryRowContext(ctx, `SELECT g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent, o.status,
+		`+deploySelectionIsCurrent+`, NOT EXISTS (SELECT 1 FROM generations newer
+			WHERE newer.scope = g.scope AND newer.slot_id = g.slot_id AND newer.version > g.version)
+		FROM `+deployRevisionJoin+`
+		JOIN operations o ON o.id = s.operation_id AND o.scope = s.project_id AND o.kind = 'deploy'
+		JOIN projects p ON p.id = s.project_id
+		JOIN generations g ON g.scope = o.scope AND g.operation_id = o.id
+		WHERE p.space_id = ? AND g.scope = ? AND g.slot_id = ? AND g.id = ? AND o.id = ?
+		AND s.key_hash = ? AND r.key_hash = ? AND g.key_hash GLOB ?`,
+		selection.SpaceID, selection.ProjectID, selection.SlotID, selection.GenerationID, selection.OperationID,
+		key, key, deployGenerationKeyPrefix+"*").Scan(&generation.Scope, &generation.SlotID, &generation.ID,
+		&generation.OperationID, &generation.Version, &generation.Intent, &status, &currentRevision, &currentGeneration)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.Generation{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.Generation{}, fmt.Errorf("read current deploy generation: %w", err)
+	}
+	if status != state.OperationRunning || generation.Version != 1 || !currentRevision || !currentGeneration {
+		return state.Generation{}, state.ErrConflict
+	}
+	return generation, nil
+}
+
 // AdmitDeployGeneration binds the first slot generation to a current started
 // deploy. Exact retries read the slot head with created=false. Admission
 // records desired state and does not fence runtime I/O.

@@ -52,7 +52,7 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 	key := sha256.Sum256([]byte(request.IdempotencyKey))
 	keyHash := hex.EncodeToString(key[:])
 	if deploy != nil {
-		keyHash = "deploy-generation:" + keyHash
+		keyHash = deployGenerationKeyPrefix + keyHash
 	}
 	stored, err := scanGeneration(tx.QueryRowContext(ctx, `SELECT `+generationColumns+` FROM generations WHERE scope = ? AND slot_id = ? AND key_hash = ?`, request.Scope, request.SlotID, keyHash))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

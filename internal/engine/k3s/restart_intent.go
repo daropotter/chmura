@@ -16,28 +16,28 @@ import (
 // restartOperationIntent is a private, canonical v1 recovery format, not a
 // manifest or public wire API. Keep its encoding stable for accepted operations.
 type restartOperationIntent struct {
-	Version              int                   `yaml:"version"`
-	Engine               string                `yaml:"engine"`
-	Scope                string                `yaml:"scope"`
-	SlotID               string                `yaml:"slot-id"`
-	PreviousGenerationID string                `yaml:"previous-generation-id"`
-	GenerationID         string                `yaml:"generation-id"`
-	PreviousVersion      int64                 `yaml:"previous-version"`
-	Previous             restartCreationIntent `yaml:"previous"`
-	Next                 restartCreationIntent `yaml:"next"`
+	Version              int                    `yaml:"version"`
+	Engine               string                 `yaml:"engine"`
+	Scope                string                 `yaml:"scope"`
+	SlotID               string                 `yaml:"slot-id"`
+	PreviousGenerationID string                 `yaml:"previous-generation-id"`
+	GenerationID         string                 `yaml:"generation-id"`
+	PreviousVersion      int64                  `yaml:"previous-version"`
+	Previous             instanceCreationIntent `yaml:"previous"`
+	Next                 instanceCreationIntent `yaml:"next"`
 }
 
-type restartCreationIntent struct {
-	Namespace      string            `yaml:"namespace"`
-	IdempotencyKey string            `yaml:"idempotency-key"`
-	ResolvedImage  string            `yaml:"resolved-image"`
-	NodeName       string            `yaml:"node-name"`
-	CPUMilli       int64             `yaml:"cpu-milli"`
-	MemoryBytes    int64             `yaml:"memory-bytes"`
-	Plan           restartPlanIntent `yaml:"plan"`
+type instanceCreationIntent struct {
+	Namespace      string             `yaml:"namespace"`
+	IdempotencyKey string             `yaml:"idempotency-key"`
+	ResolvedImage  string             `yaml:"resolved-image"`
+	NodeName       string             `yaml:"node-name"`
+	CPUMilli       int64              `yaml:"cpu-milli"`
+	MemoryBytes    int64              `yaml:"memory-bytes"`
+	Plan           instancePlanIntent `yaml:"plan"`
 }
 
-type restartPlanIntent struct {
+type instancePlanIntent struct {
 	ProjectName     string                   `yaml:"project-name"`
 	ApplicationName string                   `yaml:"application-name"`
 	Image           string                   `yaml:"image"`
@@ -65,14 +65,14 @@ func PrepareRestartOperationIntent(input ProcessRestartRequest, successorGenerat
 	return yaml.Marshal(intent)
 }
 
-func creationIntent(request InstanceRequest) restartCreationIntent {
+func creationIntent(request InstanceRequest) instanceCreationIntent {
 	plan := request.Plan
-	return restartCreationIntent{Namespace: request.Namespace, IdempotencyKey: request.IdempotencyKey,
+	return instanceCreationIntent{Namespace: request.Namespace, IdempotencyKey: request.IdempotencyKey,
 		ResolvedImage: request.ResolvedImage, NodeName: request.NodeName, CPUMilli: request.CPUMilli, MemoryBytes: request.MemoryBytes,
-		Plan: restartPlanIntent{plan.ProjectName, plan.ApplicationName, plan.Image, plan.Ports, *plan.Health.Effective(), plan.Readiness}}
+		Plan: instancePlanIntent{plan.ProjectName, plan.ApplicationName, plan.Image, plan.Ports, *plan.Health.Effective(), plan.Readiness}}
 }
 
-func (intent restartCreationIntent) request() InstanceRequest {
+func (intent instanceCreationIntent) request() InstanceRequest {
 	plan := intent.Plan
 	return InstanceRequest{Namespace: intent.Namespace, IdempotencyKey: intent.IdempotencyKey,
 		ResolvedImage: intent.ResolvedImage, NodeName: intent.NodeName, CPUMilli: intent.CPUMilli, MemoryBytes: intent.MemoryBytes,

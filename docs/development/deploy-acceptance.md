@@ -132,3 +132,20 @@ An exact retry reads the current slot head with `created=false`, including
 after the operation finishes or a newer deploy advances the selection. The
 stored receipt binds the request's generation and canonical intent. The
 runtime owner must check currency and ownership before acting on the record.
+
+## Create an instance from the admitted generation
+
+The k3s adapter's `EncodeDeployGenerationIntent` validates the portable plan,
+resolved image, namespace, node and resource allocation supplied by the owner.
+It freezes those inputs in private versioned data for generation admission and
+derives the instance creation key from the deploy operation ID.
+
+`Creator.EnsureAdmittedDeploy` reads the guarded generation and its running
+operation in one SQLite snapshot. The lookup also checks the project's latest
+revision and the slot's latest generation. The adapter verifies the canonical
+intent before creating or reusing the matching runtime instance. Retrying after
+a lost reply uses the same generation and creation key.
+
+The owner authorizes the target and serializes conflicting work for the duration
+of creation. The returned identity acknowledges creation. Process binding,
+readiness and recording the rollout outcome are separate steps.
