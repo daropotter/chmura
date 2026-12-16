@@ -315,7 +315,7 @@ space and project IDs and an explicit HTTPS endpoint.
 
 ```bash
 chmura deploy sp_123/prj_456 --endpoint https://chmura.home:7443 \
-  --ca-cert home-ca.pem --detach
+  --ca-cert home-ca.pem
 ```
 
 Set `CHMURA_TOKEN` to the bootstrap administrator token. Use `--ca-cert` when
@@ -324,18 +324,23 @@ the installation needs additional certificate trust. The command reads
 It checks installation compatibility, reads the current deploy base and sends
 the manifest with a fresh idempotency key.
 
-`--detach` is required for deploy submission. The command prints the target to
-stderr before submission and prints the operation
-ID to stdout once the server accepts the deploy. The JSON request has a 1 MiB
-limit, checked before submission. A revision conflict exits `3`.
-Ctrl+C exits `130`. An interrupted submission can already have been accepted,
-and each new invocation starts a new submission with a fresh base and key.
-Use [`chmura operation watch`](#watch-a-deploy-operation) to follow the returned
-operation ID.
+The command prints the target to stderr and writes the operation ID to stdout
+once the server accepts the deploy. It follows recorded progress on stderr and
+exits `0` for `succeeded` or `1` for `failed`, `canceled` or a stream that ends
+before a terminal state. Pass `--detach` to exit successfully as soon as the ID
+is printed.
+The JSON request has a 1 MiB limit, checked before submission. A revision conflict
+exits `3`.
+
+Ctrl+C exits `130`. Once accepted, deployment continues on the server. Use
+[`chmura operation watch`](#watch-a-deploy-operation) with the printed ID to resume
+observation of the same operation. An interrupted submission can already have
+been accepted, and each new invocation starts a new submission with a fresh base
+and key.
 
 ## Inspect a deploy operation
 
-Use the operation ID returned by `chmura deploy --detach` with the same
+Use the operation ID returned by `chmura deploy` with the same
 installation endpoint, `CHMURA_TOKEN`, and certificate trust.
 
 ```bash
