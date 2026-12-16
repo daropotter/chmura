@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,16 +18,52 @@ func (s *Store) StartDeploy(ctx context.Context, request state.DeployStart) (sta
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err
 	}
-	if strings.TrimSpace(request.SpaceID) == "" || strings.TrimSpace(request.RevisionID) == "" || request.RevisionVersion < 1 {
-		return state.Operation{}, false, errors.New("deploy start requires a space and a positive revision version with its ID")
-	}
-	return s.updateOperation(ctx, operationUpdate{OperationUpdate: state.OperationUpdate{
+	return s.updatePendingDeploy(ctx, state.OperationUpdate{
 		Scope: request.ProjectID, OperationID: request.OperationID, IdempotencyKey: request.IdempotencyKey,
 		ExpectedVersion: request.OperationVersion, Status: state.OperationRunning,
-	}, start: &request})
+	}, pendingDeployUpdate{spaceID: request.SpaceID, keyPrefix: deployStartKeyPrefix,
+		selection: state.RevisionSelection{ProjectID: request.ProjectID, OperationID: request.OperationID,
+			RevisionID: request.RevisionID, Version: request.RevisionVersion}})
 }
 
-const deployStartKeyPrefix = "deploy-start:"
+const (
+	deployStartKeyPrefix         = "deploy-start:"
+	deployPreflightFailurePrefix = "deploy-preflight-failure:"
+)
+
+// FailPendingDeploy records a verified preflight failure for a current pending
+// deploy. Exact retries recover the failed result even after supersession.
+func (s *Store) FailPendingDeploy(ctx context.Context, request state.DeployPreflightFailure) (state.Operation, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return state.Operation{}, false, err
+	}
+	if request.Cause != state.DeployImageDigestRequired && request.Cause != state.DeployUnsupportedPlan {
+		return state.Operation{}, false, errors.New("pending deploy failure requires a known preflight cause")
+	}
+	result, err := json.Marshal(struct {
+		Cause state.DeployPreflightCause `json:"cause"`
+	}{Cause: request.Cause})
+	if err != nil {
+		return state.Operation{}, false, fmt.Errorf("encode deploy preflight result: %w", err)
+	}
+	return s.updatePendingDeploy(ctx, state.OperationUpdate{
+		Scope: request.Selection.ProjectID, OperationID: request.Selection.OperationID, IdempotencyKey: request.IdempotencyKey,
+		ExpectedVersion: request.OperationVersion, Status: state.OperationFailed, Result: result,
+	}, pendingDeployUpdate{spaceID: request.SpaceID, selection: request.Selection, keyPrefix: deployPreflightFailurePrefix})
+}
+
+type pendingDeployUpdate struct {
+	spaceID   string
+	selection state.RevisionSelection
+	keyPrefix string
+}
+
+func (s *Store) updatePendingDeploy(ctx context.Context, update state.OperationUpdate, pending pendingDeployUpdate) (state.Operation, bool, error) {
+	if strings.TrimSpace(pending.spaceID) == "" || strings.TrimSpace(pending.selection.RevisionID) == "" || pending.selection.Version < 1 {
+		return state.Operation{}, false, errors.New("pending deploy transition requires a space and a positive revision version with its ID")
+	}
+	return s.updateOperation(ctx, operationUpdate{OperationUpdate: update, pending: &pending})
+}
 
 func acceptedDeploySelectionCurrent(ctx context.Context, tx *sql.Tx, spaceID string, selection state.RevisionSelection) (bool, error) {
 	key := deployRecordKey(selection.OperationID)
