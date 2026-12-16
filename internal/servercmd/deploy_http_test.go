@@ -168,15 +168,15 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	}
 	if _, _, err := store.Update(ctx, state.OperationUpdate{
 		Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
-		Status: state.OperationSucceeded, Result: []byte(`{"private":"worker-internal-data"}`),
+		Status: state.OperationCanceled, Result: []byte(`{"private":"worker-internal-data"}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationSucceeded, 3)
-	checkOperationEvent(t, events, result.OperationID, state.OperationSucceeded, 3)
+	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationCanceled, 3)
+	checkOperationEvent(t, events, result.OperationID, state.OperationCanceled, 3)
 	checkEventStreamEnded(t, events)
 	terminal := operationEvents(t, client, http.MethodGet, eventsURL, bearer, http.StatusOK)
-	checkOperationEvent(t, terminal, result.OperationID, state.OperationSucceeded, 3)
+	checkOperationEvent(t, terminal, result.OperationID, state.OperationCanceled, 3)
 	checkEventStreamEnded(t, terminal)
 
 	pending := operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/"+next.OperationID+"/events", bearer, http.StatusOK)

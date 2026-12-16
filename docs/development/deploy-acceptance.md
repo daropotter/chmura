@@ -170,5 +170,18 @@ revision, generation and running operation guards as process binding.
 
 A retry can recover a committed first readiness from SQLite without opening
 another runtime watch. The returned history proves the generation reached
-readiness during observation. Live traffic readiness and rollout completion
-require their own acknowledgement.
+readiness during observation. Live traffic readiness requires an independent
+publication.
+
+## Complete the single-slot deploy
+
+`Store.CompleteDeploy` records `succeeded` for the expected running operation
+version. The same SQLite transaction checks the authorized space, current
+revision and slot generation, and the bound process's retained first readiness.
+A process with recorded terminal evidence blocks a fresh success.
+
+The result names the completed slot and generation. An exact retry returns the
+committed result after reopen or supersession. Changes to the expected version,
+slot or generation under the same key conflict. This is the guarded entry point
+for fresh success on accepted deploys. Generic progress still records failure
+and cancellation and replays previously committed receipts.

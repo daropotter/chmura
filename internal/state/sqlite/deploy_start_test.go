@@ -69,7 +69,7 @@ func TestStartDeployChecksSelectionAndRetainsReceipt(t *testing.T) {
 	if err != nil || !started || running.ID != second.Operation.ID || running.Status != state.OperationRunning || running.Version != second.Operation.Version+1 {
 		t.Fatalf("start current deploy: %+v, started=%v, error=%v", running, started, err)
 	}
-	if _, changed, err := store.Update(ctx, progressUpdate(running, "start", state.OperationSucceeded, "{}")); err != nil || !changed {
+	if _, changed, err := store.Update(ctx, progressUpdate(running, "start", state.OperationFailed, "{}")); err != nil || !changed {
 		t.Fatalf("finish with same key in progress namespace: changed=%v, error=%v", changed, err)
 	}
 	request.IdempotencyKey = "third"
@@ -81,7 +81,7 @@ func TestStartDeployChecksSelectionAndRetainsReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)
-	if got, started, err := store.StartDeploy(ctx, start); err != nil || started || got.Status != state.OperationSucceeded || got.Version != running.Version+1 {
+	if got, started, err := store.StartDeploy(ctx, start); err != nil || started || got.Status != state.OperationFailed || got.Version != running.Version+1 {
 		t.Fatalf("historical retry: %+v, started=%v, error=%v", got, started, err)
 	}
 	changed := start

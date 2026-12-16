@@ -20,11 +20,17 @@ import (
 // This records the owner's decision; it neither authorizes runtime I/O nor
 // establishes worker ownership. A terminal result never changes or resumes.
 func (s *Store) Update(ctx context.Context, request state.OperationUpdate) (state.Operation, bool, error) {
-	return s.updateOperation(ctx, request, nil)
+	return s.updateOperation(ctx, operationUpdate{OperationUpdate: request})
 }
 
-func (s *Store) updateOperation(ctx context.Context, request state.OperationUpdate, start *state.DeployStart) (state.Operation, bool, error) {
-	op, changed, err := s.update(ctx, request, start)
+type operationUpdate struct {
+	state.OperationUpdate
+	start    *state.DeployStart
+	complete *state.DeployGenerationSelection
+}
+
+func (s *Store) updateOperation(ctx context.Context, request operationUpdate) (state.Operation, bool, error) {
+	op, changed, err := s.update(ctx, request)
 	// SQLite may return SQLITE_BUSY rather than the expired context when
 	// BEGIN IMMEDIATE finishes waiting. Keep cancellation's caller meaning.
 	if err != nil && ctx.Err() != nil {
@@ -33,7 +39,7 @@ func (s *Store) updateOperation(ctx context.Context, request state.OperationUpda
 	return op, changed, err
 }
 
-func (s *Store) update(ctx context.Context, request state.OperationUpdate, start *state.DeployStart) (state.Operation, bool, error) {
+func (s *Store) update(ctx context.Context, request operationUpdate) (state.Operation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err
 	}
@@ -58,7 +64,7 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate, start
 	key := sha256.Sum256([]byte(request.IdempotencyKey))
 	keyHash := hex.EncodeToString(key[:])
 	current := true
-	if start != nil {
+	if start := request.start; start != nil {
 		current, err = acceptedDeploySelectionCurrent(ctx, tx, start.SpaceID, state.RevisionSelection{
 			ProjectID: op.Scope, OperationID: op.ID, RevisionID: start.RevisionID, Version: start.RevisionVersion,
 		})
@@ -67,6 +73,12 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate, start
 		}
 		// Keep start receipts distinct from ordinary progress updates.
 		keyHash = deployStartKeyPrefix + keyHash
+	}
+	if selection := request.complete; selection != nil {
+		if _, err := projectResult(tx.QueryRowContext(ctx, `SELECT id, name, space_id FROM projects WHERE space_id = ? AND id = ?`, selection.SpaceID, selection.ProjectID)); err != nil {
+			return state.Operation{}, false, err
+		}
+		keyHash = deployCompletionKeyPrefix + keyHash
 	}
 	var version int64
 	var status state.OperationStatus
@@ -88,13 +100,17 @@ func (s *Store) update(ctx context.Context, request state.OperationUpdate, start
 	if !current || op.Version != request.ExpectedVersion || !canAdvance(op.Status, request.Status) {
 		return state.Operation{}, false, state.ErrConflict
 	}
-	if start == nil && request.Status == state.OperationRunning && op.Kind == "deploy" {
+	if selection := request.complete; selection != nil {
+		if err := requireReadyDeploy(ctx, tx, *selection); err != nil {
+			return state.Operation{}, false, err
+		}
+	} else if request.start == nil && op.Kind == "deploy" && (request.Status == state.OperationRunning || request.Status == state.OperationSucceeded) {
 		accepted, err := isAcceptedDeploy(ctx, tx, op.Scope, op.ID)
 		if err != nil {
 			return state.Operation{}, false, err
 		}
 		if accepted {
-			return state.Operation{}, false, fmt.Errorf("accepted deploy requires a guarded start: %w", state.ErrConflict)
+			return state.Operation{}, false, fmt.Errorf("accepted deploy requires a guarded transition to %s: %w", request.Status, state.ErrConflict)
 		}
 	}
 	result = bytes.Clone(request.Result)

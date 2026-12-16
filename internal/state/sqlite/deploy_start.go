@@ -20,10 +20,10 @@ func (s *Store) StartDeploy(ctx context.Context, request state.DeployStart) (sta
 	if strings.TrimSpace(request.SpaceID) == "" || strings.TrimSpace(request.RevisionID) == "" || request.RevisionVersion < 1 {
 		return state.Operation{}, false, errors.New("deploy start requires a space and a positive revision version with its ID")
 	}
-	return s.updateOperation(ctx, state.OperationUpdate{
+	return s.updateOperation(ctx, operationUpdate{OperationUpdate: state.OperationUpdate{
 		Scope: request.ProjectID, OperationID: request.OperationID, IdempotencyKey: request.IdempotencyKey,
 		ExpectedVersion: request.OperationVersion, Status: state.OperationRunning,
-	}, &request)
+	}, start: &request})
 }
 
 const deployStartKeyPrefix = "deploy-start:"
