@@ -217,5 +217,30 @@ for the registered cluster and invokes the deploy owner. After admission, each
 pass reconstructs the owner request from the persisted generation intent so a
 server restart or a changed placement response cannot alter that rollout.
 
-The worker is an internal entry point. Production wiring supplies the runtime
-and placement providers, the polling interval and an error reporter.
+### Serve a configured single project
+
+Pass `--deploy-config deploy.json` alongside `--state` to have
+`chmura-server serve` start the worker for an existing project. Its installation
+configuration supplies the project's k3s access and fixed placement.
+
+```json
+{
+  "space-id": "sp_example",
+  "project-id": "prj_example",
+  "kubeconfig": "k3s.yaml",
+  "namespace": "shop-runtime",
+  "node": "node-a",
+  "cpu-milli": 100,
+  "memory-bytes": 67108864
+}
+```
+
+Relative kubeconfig paths resolve from the configuration file's directory. The
+kubeconfig uses its current context and must allow creating, reading and
+watching Pods in the existing namespace. The server must be able to reach the
+Pod address for the manifest's HTTP or TCP readiness check. Use a prebuilt
+image declared by digest in `chmura.yaml`.
+
+The worker receives only operations for the configured space and project. The
+server waits for worker shutdown before closing SQLite. An installation started
+without `--deploy-config` provides the stateful acceptance and inspection API.

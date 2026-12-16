@@ -328,7 +328,7 @@ func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status
 	}
 }
 
-func startDeployServer(t *testing.T, statePath string) (*http.Client, string, context.CancelFunc) {
+func startDeployServer(t *testing.T, statePath string, flags ...string) (*http.Client, string, context.CancelFunc) {
 	t.Helper()
 	cert, key, client := commandTLSFixture(t)
 	reader, writer := io.Pipe()
@@ -338,6 +338,7 @@ func startDeployServer(t *testing.T, statePath string) (*http.Client, string, co
 	if statePath == "" {
 		args = args[:len(args)-2]
 	}
+	args = append(args, flags...)
 	go func() {
 		defer writer.Close()
 		done <- Execute(serve, args, writer, io.Discard)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -68,7 +69,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func newServeCmd() *cobra.Command {
-	var address, profile, certFile, keyFile, statePath string
+	var address, profile, certFile, keyFile, statePath, deployConfigPath string
 	cmd := &cobra.Command{
 		Use: "serve", Short: "Serve the control-plane API over HTTPS", Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (result error) {
@@ -78,6 +79,9 @@ func newServeCmd() *cobra.Command {
 			if cmd.Flags().Changed("state") && !filepath.IsAbs(statePath) {
 				return &usageError{errors.New("--state requires an absolute disk path")}
 			}
+			if cmd.Flags().Changed("deploy-config") && (strings.TrimSpace(deployConfigPath) == "" || statePath == "") {
+				return &usageError{errors.New("--deploy-config requires a path and --state")}
+			}
 			handler, err := server.NewHandler(profile)
 			if err != nil {
 				return &usageError{err}
@@ -86,6 +90,7 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("load TLS certificate: %w", err)
 			}
+			var worker server.DeployWorker
 			if cmd.Flags().Changed("state") {
 				database, err := sqlite.Open(cmd.Context(), statePath)
 				if err != nil {
@@ -95,6 +100,12 @@ func newServeCmd() *cobra.Command {
 				server.RegisterDeployRoutes(handler, database)
 				server.RegisterOperationRoute(handler, database)
 				server.RegisterOperationEventsRoute(cmd.Context(), handler, database)
+				if deployConfigPath != "" {
+					worker, err = configuredDeployWorker(cmd.Context(), database, deployConfigPath)
+					if err != nil {
+						return err
+					}
+				}
 			}
 			listener, err := net.Listen("tcp", address)
 			if err != nil {
@@ -104,6 +115,21 @@ func newServeCmd() *cobra.Command {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Listening on https://%s\n", listener.Addr()); err != nil {
 				return err
 			}
+			if deployConfigPath != "" {
+				ctx, cancel := context.WithCancel(cmd.Context())
+				done := make(chan error, 1)
+				go func() {
+					done <- worker.Run(ctx, time.Second, func(err error) {
+						_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Deploy worker:", err)
+					})
+				}()
+				defer func() {
+					cancel()
+					if err := <-done; err != nil && !errors.Is(err, ctx.Err()) {
+						result = errors.Join(result, err)
+					}
+				}()
+			}
 			return server.Serve(cmd.Context(), listener, handler, certificate)
 		},
 	}
@@ -112,5 +138,6 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&certFile, "tls-cert", "", "PEM certificate file")
 	cmd.Flags().StringVar(&keyFile, "tls-key", "", "PEM private key file")
 	cmd.Flags().StringVar(&statePath, "state", "", "Absolute path to the single-mode state database")
+	cmd.Flags().StringVar(&deployConfigPath, "deploy-config", "", "JSON configuration for a single project's deploy worker")
 	return cmd
 }
