@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/identity"
@@ -116,9 +117,24 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 			t.Errorf("operation inspection omitted %q", value)
 		}
 	}
-	if _, _, err := store.Update(ctx, state.OperationUpdate{
-		Scope: project.ID, OperationID: head.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
-		Status: state.OperationSucceeded, Result: []byte(`{}`),
+	generation, _, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
+		SpaceID: space.ID, RevisionID: head.RevisionID, RevisionVersion: head.Version, OperationVersion: running.Version,
+		Generation: state.GenerationRequest{Scope: project.ID, SlotID: "web/0", ID: "first", OperationID: running.ID,
+			IdempotencyKey: "admit", Intent: []byte(`{}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := state.DeployGenerationSelection{SpaceID: space.ID, ProjectID: project.ID,
+		SlotID: generation.SlotID, GenerationID: generation.ID, OperationID: running.ID}
+	if _, _, err := store.RecordDeployProcess(ctx, selection, state.ProcessObservation{
+		Scope: project.ID, SlotID: generation.SlotID, GenerationID: generation.ID, IdempotencyKey: "first-ready",
+		Identity: []byte("process-id"), StartedAt: time.Now().UTC(), EverReady: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CompleteDeploy(ctx, state.DeployCompletion{
+		Selection: selection, OperationVersion: running.Version, IdempotencyKey: "finish",
 	}); err != nil {
 		t.Fatal(err)
 	}

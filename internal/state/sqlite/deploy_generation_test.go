@@ -72,7 +72,7 @@ func TestAdmitDeployGenerationBindsCurrentStartedDeploy(t *testing.T) {
 	store = openStore(t, path)
 	if _, changed, err := store.Update(ctx, state.OperationUpdate{
 		Scope: project.ID, OperationID: accepted.Operation.ID, IdempotencyKey: "finish",
-		ExpectedVersion: request.OperationVersion, Status: state.OperationSucceeded, Result: []byte(`{}`),
+		ExpectedVersion: request.OperationVersion, Status: state.OperationCanceled, Result: []byte(`{}`),
 	}); err != nil || !changed {
 		t.Fatalf("complete deploy: changed=%v error=%v", changed, err)
 	}

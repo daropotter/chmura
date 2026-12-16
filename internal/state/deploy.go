@@ -54,11 +54,19 @@ type DeployGenerationRequest struct {
 	Generation       GenerationRequest
 }
 
-// DeployGenerationSelection identifies the authorized deploy generation to read.
+// DeployGenerationSelection identifies the authorized deploy generation.
 type DeployGenerationSelection struct {
 	SpaceID      string
 	ProjectID    string
 	SlotID       string
 	GenerationID string
 	OperationID  string
+}
+
+// DeployCompletion selects the single admitted slot of a running deploy and
+// the operation version to complete. The caller authorizes the target.
+type DeployCompletion struct {
+	Selection        DeployGenerationSelection
+	OperationVersion int64
+	IdempotencyKey   string
 }
