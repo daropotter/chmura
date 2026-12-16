@@ -26,8 +26,8 @@ func (s *Store) RecordProcess(ctx context.Context, request state.ProcessObservat
 	return s.recordProcessObservation(ctx, request, nil)
 }
 
-// RecordDeployProcess binds a process while its admitted deploy is current and
-// running. The same transaction checks the deploy and records the observation.
+// RecordDeployProcess records an owner-verified process observation while its
+// admitted deploy is current and running. Both steps use the same transaction.
 func (s *Store) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, request state.ProcessObservation) (state.Process, bool, error) {
 	if request.Scope != selection.ProjectID || request.SlotID != selection.SlotID || request.GenerationID != selection.GenerationID {
 		return state.Process{}, false, state.ErrConflict

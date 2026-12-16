@@ -23,6 +23,8 @@ applications:
     health:
       check:
         http: {port: web, path: /ready}
+        interval: 10ms
+      ready: {successes: 2}
 `
 
 func deployCreationFixture(t *testing.T, replaceIntent func([]byte) []byte) (string, *sqlite.Store, state.DeployGenerationSelection) {

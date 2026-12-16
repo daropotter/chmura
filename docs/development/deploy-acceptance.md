@@ -159,4 +159,16 @@ running operation and current revision and generation in the write transaction.
 
 A retry can recover the same binding from SQLite after a worker restart. The
 returned process reference and admitted plan supply the inputs for readiness
-supervision, which owns readiness observations and the rollout outcome.
+supervision.
+
+## Retain first readiness
+
+`Supervisor.AwaitDeployReadiness` observes the exact bound process with the
+admitted readiness check. The full Chmura success threshold must be met. After
+the monitor stops, SQLite records first readiness under the same current
+revision, generation and running operation guards as process binding.
+
+A retry can recover a committed first readiness from SQLite without opening
+another runtime watch. The returned history proves the generation reached
+readiness during observation. Live traffic readiness and rollout completion
+require their own acknowledgement.
