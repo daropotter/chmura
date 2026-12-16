@@ -32,6 +32,7 @@ func TestCommandExitCodes(t *testing.T) {
 		{"extra argument", []string{"serve", "extra"}, 2},
 		{"missing TLS", []string{"serve"}, 2},
 		{"missing key", []string{"serve", "--tls-cert", "cert.pem"}, 2},
+		{"deploy worker without state", []string{"serve", "--tls-cert", "cert.pem", "--tls-key", "key.pem", "--deploy-config", "deploy.json"}, 2},
 		{"invalid profile", []string{"serve", "--profile", "invalid", "--tls-cert", "cert.pem", "--tls-key", "key.pem"}, 2},
 		{"unreadable TLS files", []string{"serve", "--tls-cert", "/missing/cert.pem", "--tls-key", "/missing/key.pem"}, 1},
 	} {
