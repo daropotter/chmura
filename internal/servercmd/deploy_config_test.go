@@ -1,10 +1,12 @@
 package servercmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daropotter/chmura/internal/api"
+	"github.com/daropotter/chmura/internal/apiclient"
+	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
@@ -35,6 +40,14 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	token := strings.Repeat("a", 64)
+	digest, err := identity.AdminTokenDigest([]byte(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BootstrapAdmin(ctx, state.BootstrapAdminRequest{Name: "test-admin", TokenDigest: digest, IdempotencyKey: "admin"}); err != nil {
+		t.Fatal(err)
+	}
 	cluster, _, err := store.CreateCluster(ctx, state.CreateClusterRequest{Name: "home", IdempotencyKey: "cluster"})
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +86,10 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	otherProject, other := submit("other")
 	var pod atomic.Pointer[corev1.Pod]
 	var creates atomic.Int32
+	var replaceDuringLogs atomic.Bool
+	var supersedeDuringLogs atomic.Bool
+	var oversizedLogs atomic.Bool
+	const logOutput = "app started\n  request complete\n"
 	runtime := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/shop-runtime/pods") {
 			t.Errorf("unexpected runtime path: %s", r.URL.Path)
@@ -111,6 +128,39 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Query().Get("watch") == "true":
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/log"):
+			if r.URL.Query().Get("container") != "app" || r.URL.Query().Get("tailLines") != "2" || r.URL.Query().Get("follow") == "true" {
+				t.Error("runtime received the wrong log scope")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if replaceDuringLogs.Load() {
+				replacement := pod.Load().DeepCopy()
+				replacement.UID = "replacement"
+				pod.Store(replacement)
+			}
+			if supersedeDuringLogs.Load() {
+				head, err := store.CurrentRevision(r.Context(), space.ID, project.ID)
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if _, _, err := server.SubmitDeploy(r.Context(), store, server.DeploySubmission{
+					SpaceID: space.ID, ProjectID: project.ID, IdempotencyKey: "next", Manifest: []byte(apiDeployManifest),
+					ExpectedVersion: head.Version, ExpectedRevisionID: head.RevisionID,
+				}); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			w.Header().Set("Content-Type", "text/plain")
+			if oversizedLogs.Load() {
+				_, _ = io.WriteString(w, strings.Repeat("x", api.MaxLogSnapshotBytes+1))
+				return
+			}
+			_, _ = w.Write([]byte(logOutput))
 		case r.Method == http.MethodGet && pod.Load() != nil:
 			_ = json.NewEncoder(w).Encode(pod.Load())
 		default:
@@ -129,7 +179,7 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	if err := os.WriteFile(config, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, stop := startDeployServer(t, path, "--deploy-config", config)
+	httpClient, endpoint, stop := startDeployServer(t, path, "--deploy-config", config)
 	defer stop()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -150,4 +200,53 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	if op, err := store.Get(ctx, otherProject.ID, other.ID); err != nil || op.Status != state.OperationPending || creates.Load() != 1 || probes.Load() == 0 {
 		t.Fatalf("unexpected scope or readiness: other=%s creates=%d probes=%d error=%v", op.Status, creates.Load(), probes.Load(), err)
 	}
+	logs, err := apiclient.New(endpoint, httpClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := apiclient.DeployTarget{SpaceID: space.ID, ProjectID: project.ID}
+	expectLogError := func(target apiclient.DeployTarget, code int) {
+		t.Helper()
+		got, err := logs.ProjectLogs(ctx, target, token, 2)
+		var status *apiclient.HTTPStatusError
+		if !errors.As(err, &status) || status.StatusCode != code || len(got) > 0 {
+			t.Fatalf("want HTTP %d without log bytes: bytes=%d error=%v", code, len(got), err)
+		}
+	}
+	authResponse, err := httpClient.Get(endpoint + "/v1/spaces/" + space.ID + "/projects/" + project.ID + "/logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authResponse.Body.Close()
+	if authResponse.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated logs returned HTTP %d", authResponse.StatusCode)
+	}
+	for _, step := range []string{"running", "exited"} {
+		if step == "exited" {
+			exited := pod.Load().DeepCopy()
+			exited.Status.Phase = corev1.PodSucceeded
+			container := &exited.Status.ContainerStatuses[0]
+			container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ContainerID: container.ContainerID, StartedAt: container.State.Running.StartedAt,
+				FinishedAt: metav1.Now(), Reason: "Completed",
+			}}
+			pod.Store(exited)
+		}
+		if got, err := logs.ProjectLogs(ctx, target, token, 2); err != nil || !bytes.Equal(got, []byte(logOutput)) {
+			t.Fatalf("%s process logs bytes=%q error=%v", step, got, err)
+		}
+	}
+	foreign := apiclient.DeployTarget{SpaceID: space.ID, ProjectID: otherProject.ID}
+	expectLogError(foreign, http.StatusNotFound)
+	oversizedLogs.Store(true)
+	expectLogError(target, http.StatusRequestEntityTooLarge)
+	oversizedLogs.Store(false)
+	original := pod.Load()
+	replaceDuringLogs.Store(true)
+	expectLogError(target, http.StatusConflict)
+	replaceDuringLogs.Store(false)
+	pod.Store(original)
+	supersedeDuringLogs.Store(true)
+	expectLogError(target, http.StatusConflict)
+	expectLogError(target, http.StatusNotFound)
 }

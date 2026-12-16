@@ -258,3 +258,19 @@ existing project without a current accepted deploy returns an empty deployment.
 A foreign or missing project returns `404`. First readiness and any terminal
 cause describe recorded process history. Live traffic readiness has its own
 publication contract.
+
+## Read application logs
+
+`chmura logs <space-id>/<project-id> --endpoint <https-url> --tail 100` reads
+a finite log snapshot for the project configured by `--deploy-config`. It
+uses the same credential and TLS options as `chmura status`. Standard output
+contains the application log bytes, including their original whitespace.
+
+The HTTPS route reads the bound process for the current deploy and slot
+generation. The runtime verifies the exact process before and after the
+read. The server confirms that the project still selects that process before
+returning any bytes. This supports a running or exited process whose logs are
+still available. The kubeconfig must allow reading Pods and their logs.
+
+The default tail is 100 lines and each response is bounded to 1 MiB. Request
+fewer lines if a snapshot exceeds the limit.

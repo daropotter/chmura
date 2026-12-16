@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,7 @@ func readDeployConfig(path string) (deployConfig, error) {
 	return config, nil
 }
 
-func configuredDeployWorker(ctx context.Context, database *sqlite.Store, path string) (server.DeployWorker, error) {
+func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *sqlite.Store, path string) (server.DeployWorker, error) {
 	config, err := readDeployConfig(path)
 	if err != nil {
 		return server.DeployWorker{}, err
@@ -87,6 +88,8 @@ func configuredDeployWorker(ctx context.Context, database *sqlite.Store, path st
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("create deploy runtime client: %w", err)
 	}
+	resolver := k3s.Resolver{Client: client}
+	server.RegisterProjectLogsRoute(mux, database, project, resolver)
 	return server.DeployWorker{
 		Store: projectDeployStore{Store: database, project: project},
 		Slots: &supervision.SlotRunner{},
@@ -94,7 +97,7 @@ func configuredDeployWorker(ctx context.Context, database *sqlite.Store, path st
 			if clusterID != space.ClusterID {
 				return k3s.Supervisor{}, state.ErrConflict
 			}
-			return k3s.Supervisor{Resolver: k3s.Resolver{Client: client}}, nil
+			return k3s.Supervisor{Resolver: resolver}, nil
 		},
 		Place: func(_ context.Context, prepared server.PreparedDeploy) (k3s.InstanceRequest, error) {
 			return k3s.InstanceRequest{ResolvedImage: prepared.Plan.Image, Namespace: config.Namespace,
