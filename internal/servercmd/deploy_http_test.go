@@ -331,14 +331,19 @@ func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status
 func startDeployServer(t *testing.T, statePath string, flags ...string) (*http.Client, string, context.CancelFunc) {
 	t.Helper()
 	cert, key, client := commandTLSFixture(t)
-	reader, writer := io.Pipe()
-	serve, cancel := context.WithCancel(context.Background())
-	done := make(chan int, 1)
 	args := stateServeArgs(cert, key, statePath)
 	if statePath == "" {
 		args = args[:len(args)-2]
 	}
-	args = append(args, flags...)
+	endpoint, cancel := runDeployServer(t, append(args, flags...))
+	return client, endpoint, cancel
+}
+
+func runDeployServer(t *testing.T, args []string) (string, context.CancelFunc) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	serve, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
 	go func() {
 		defer writer.Close()
 		done <- Execute(serve, args, writer, io.Discard)
@@ -364,14 +369,14 @@ func startDeployServer(t *testing.T, statePath string, flags ...string) (*http.C
 	case line := <-lines:
 		for _, word := range strings.Fields(line) {
 			if strings.HasPrefix(word, "https://") {
-				return client, word, cancel
+				return word, cancel
 			}
 		}
 		t.Fatal("server did not announce an HTTPS endpoint")
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not announce readiness")
 	}
-	return nil, "", nil
+	return "", nil
 }
 
 func postDeployment(t *testing.T, client *http.Client, url, auth, key, contentType string, body []byte, want int) (http.Header, []byte) {
