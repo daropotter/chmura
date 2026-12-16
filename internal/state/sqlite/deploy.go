@@ -182,5 +182,7 @@ const deploySelectionIsCurrent = `NOT EXISTS (SELECT 1 FROM revision_selections 
 // The operation owns the client key. The prefix distinguishes the linked
 // receipts from the bare hexadecimal hashes used by standalone writes.
 func deployRecordKey(operationID string) string {
-	return "deploy:" + operationID
+	return deployRecordKeyPrefix + operationID
 }
+
+const deployRecordKeyPrefix = "deploy:"

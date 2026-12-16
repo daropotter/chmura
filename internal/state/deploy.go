@@ -70,3 +70,15 @@ type DeployCompletion struct {
 	OperationVersion int64
 	IdempotencyKey   string
 }
+
+// DeployWork describes a current accepted deployment that can be dispatched.
+// StartVersion is the original pending operation version used by StartDeploy.
+// SlotID and GenerationID are set together once execution intent is admitted.
+type DeployWork struct {
+	Project      Project
+	ClusterID    string
+	Selection    RevisionSelection
+	StartVersion int64
+	SlotID       string
+	GenerationID string
+}

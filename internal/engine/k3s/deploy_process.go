@@ -19,7 +19,7 @@ type deployProcessStore interface {
 // BindDeployProcess binds the process of an acknowledged deploy instance and
 // returns its supervision inputs. The owner authorizes and serializes work.
 func (r Resolver) BindDeployProcess(ctx context.Context, store deployProcessStore, selection state.DeployGenerationSelection, identity PodIdentity) (ResumeRequest, error) {
-	request, err := loadDeployInstanceRequest(ctx, store, selection)
+	request, err := LoadDeployInstanceRequest(ctx, store, selection)
 	if err != nil {
 		return ResumeRequest{}, err
 	}
