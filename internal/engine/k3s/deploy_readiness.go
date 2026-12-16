@@ -3,7 +3,9 @@ package k3s
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/daropotter/chmura/internal/probe"
 	"github.com/daropotter/chmura/internal/state"
@@ -13,6 +15,16 @@ type deployReadinessStore interface {
 	deployProcessStore
 	SupervisionHistory
 }
+
+const deployStartupTerminalKey = "deploy-startup-terminal-v1"
+
+type deployStartupError struct {
+	cause       error
+	observation state.ProcessTerminalObservation
+}
+
+func (e *deployStartupError) Error() string { return e.cause.Error() }
+func (e *deployStartupError) Unwrap() error { return e.cause }
 
 // AwaitDeployReadiness observes the admitted process until it satisfies the
 // Chmura readiness threshold, then acknowledges the retained first readiness.
@@ -50,6 +62,16 @@ func (s Supervisor) AwaitDeployReadiness(ctx context.Context, store deployReadin
 		return state.Process{}, err
 	}
 	if !observed {
+		if errors.Is(outcome, probe.ErrStartupTimeout) || errors.Is(outcome, ErrInstanceExited) {
+			terminal, err := PrepareProcessTerminal(ProcessTerminalRequest{
+				Process: process, Instance: resume.Instance, Plan: resume.Plan, Cause: outcome,
+				IdempotencyKey: deployStartupTerminalKey, ObservedAt: time.Now().UTC(),
+			})
+			if err != nil {
+				return state.Process{}, errors.Join(outcome, fmt.Errorf("prepare deploy startup terminal: %w", err))
+			}
+			return state.Process{}, &deployStartupError{cause: outcome, observation: terminal}
+		}
 		return state.Process{}, outcome
 	}
 

@@ -17,6 +17,8 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
 	"github.com/daropotter/chmura/internal/supervision"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestDeployOwnerRunsPreparedDeployAndRecoversCompletion(t *testing.T) {
@@ -110,6 +112,91 @@ func TestDeployOwnerRunsPreparedDeployAndRecoversCompletion(t *testing.T) {
 	request.Instance.CPUMilli++
 	if op, err := owner.Run(ctx, reopened, request); !errors.Is(err, state.ErrConflict) || op.ID != "" {
 		t.Fatalf("changed allocation recovered completion: %+v error=%v", op, err)
+	}
+}
+
+func TestDeployOwnerRecordsVerifiedStartupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause state.ProcessTerminalCause
+	}{
+		{"startup timeout", state.ProcessStartupTimeout},
+		{"early exit", state.ProcessExited},
+		{"watch loss", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			path, store, prepared := prepareDeployFixture(t)
+			instance := creationRequest(t)
+			instance.Plan = prepared.Plan
+			instance.ResolvedImage = "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
+			request := k3s.DeployOwnerRequest{Start: state.DeployStart{
+				SpaceID: prepared.Project.SpaceID, ProjectID: prepared.Project.ID, OperationID: prepared.Selection.OperationID,
+				RevisionID: prepared.Selection.RevisionID, RevisionVersion: prepared.Selection.Version,
+				OperationVersion: prepared.OperationVersion, IdempotencyKey: "start",
+			}, SlotID: "web/0", GenerationID: "first", Instance: instance}
+			runtime := &podStore{dropWatch: tc.cause == ""}
+			owner := k3s.DeployOwner{Slots: &supervision.SlotRunner{}, Supervisor: k3s.Supervisor{
+				Resolver: k3s.Resolver{Client: creationClient(t, runtime)},
+				Network: probe.Network{DialContext: func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("test application unavailable")
+				}},
+			}}
+			if _, err := owner.Run(ctx, store, request); !errors.Is(err, k3s.ErrInstanceUnavailable) {
+				t.Fatalf("pending Pod startup: %v", err)
+			}
+			runtime.mu.Lock()
+			var identity k3s.PodIdentity
+			for _, pod := range runtime.pods {
+				identity = k3s.PodIdentity{PodName: pod.Name, ContainerName: pod.Spec.Containers[0].Name}
+			}
+			runtime.mu.Unlock()
+			startDeployFixtureProcess(runtime, identity)
+			runtime.mu.Lock()
+			pod := runtime.pods[identity.PodName]
+			container := &pod.Status.ContainerStatuses[0]
+			switch tc.cause {
+			case state.ProcessStartupTimeout:
+				container.State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
+			case state.ProcessExited:
+				pod.Status.Phase = corev1.PodFailed
+				container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ContainerID: container.ContainerID, StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.Now(), ExitCode: 1,
+				}}
+			}
+			runtime.mu.Unlock()
+			lostReply := errors.New("lost failure receipt")
+			op, err := owner.Run(ctx, deployCompletionReplyLost{store, lostReply}, request)
+			progress, progressErr := store.GetDeployProgress(ctx, request.Start.OperationID)
+			process, processErr := store.GetProcess(ctx, request.Start.ProjectID, request.SlotID, request.GenerationID)
+			if tc.cause == "" {
+				if !errors.Is(err, k3s.ErrObservationLost) || op.ID != "" || progressErr != nil || progress.Status != state.OperationRunning ||
+					processErr != nil || process.Terminal != nil {
+					t.Fatalf("watch loss changed deploy outcome: %+v %+v error=%v", progress, process, err)
+				}
+				return
+			}
+			if !errors.Is(err, lostReply) || op.ID != "" || progressErr != nil || progress.Status != state.OperationFailed ||
+				processErr != nil || process.EverReady || process.Terminal == nil || process.Terminal.Cause != tc.cause {
+				t.Fatalf("failure was not retained: %+v %+v error=%v", progress, process, err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := sqlite.Open(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			owner.Supervisor.Resolver.Client = apiClient(t, func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("failed deploy replay touched runtime: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusForbidden)
+			})
+			if op, err := owner.Run(ctx, reopened, request); err != nil || op.Status != state.OperationFailed || op.Version != progress.Version {
+				t.Fatalf("failed deploy did not replay: %+v error=%v", op, err)
+			}
+		})
 	}
 }
 

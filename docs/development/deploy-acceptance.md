@@ -186,6 +186,13 @@ slot or generation under the same key conflict. This is the guarded entry point
 for fresh success on accepted deploys. Generic progress still records failure
 and cancellation and replays previously committed receipts.
 
+The deploy owner also uses `Store.CompleteDeploy` for a verified startup
+timeout or a reported exit before first readiness. The transaction verifies
+the current revision, generation and exact bound process, then records the
+terminal proof and `failed` operation together. An exact retry checks both
+receipts. Pending startup, observation loss and caller cancellation remain
+inputs to retry and reconciliation.
+
 ## Run the prepared deploy
 
 `k3s.DeployOwner.Run` takes the prepared start, chosen slot and generation, and

@@ -29,6 +29,7 @@ type podStore struct {
 	posts, gets, creates    int
 	createStatus, getStatus int
 	dropReply               bool
+	dropWatch               bool
 	holdReply               bool
 	created                 chan struct{}
 }
@@ -119,7 +120,9 @@ func creationClient(t *testing.T, store *podStore) *coreclient.CoreV1Client {
 		case http.MethodGet:
 			if r.URL.Query().Get("watch") == "true" {
 				openWatch(w)
-				<-r.Context().Done()
+				if !store.dropWatch {
+					<-r.Context().Done()
+				}
 				return
 			}
 			name := strings.TrimPrefix(r.URL.Path, prefix+"/")

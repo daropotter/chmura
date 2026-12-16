@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -39,6 +40,81 @@ func deployCompletionFixture(t *testing.T, store *sqlite.Store) (state.Project, 
 		IdempotencyKey: "bind", Identity: []byte("process-id"), StartedAt: time.Now().UTC(),
 	}
 	return project, accepted, request, process
+}
+
+func TestCompleteDeployStartupFailureCommitsBothReceipts(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	store := openStore(t, path)
+	_, _, request, process := deployCompletionFixture(t, store)
+	if _, _, err := store.RecordDeployProcess(ctx, request.Selection, process); err != nil {
+		t.Fatal(err)
+	}
+	failure := terminalObservation(process, state.ProcessStartupTimeout)
+	request.Failure = &failure
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER reject_failure BEFORE INSERT ON operation_updates BEGIN SELECT RAISE(ABORT, 'receipt rejected'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if op, changed, err := store.CompleteDeploy(ctx, request); err == nil || changed || op.ID != "" {
+		t.Fatalf("failure escaped rejected receipt: %+v changed=%v error=%v", op, changed, err)
+	}
+	if op, err := store.Get(ctx, process.Scope, request.Selection.OperationID); err != nil || op.Status != state.OperationRunning || op.Version != request.OperationVersion {
+		t.Fatalf("failure escaped rollback: %+v error=%v", op, err)
+	}
+	if retained, err := store.GetProcess(ctx, process.Scope, process.SlotID, process.GenerationID); err != nil || retained.Terminal != nil {
+		t.Fatalf("terminal process escaped rollback: %+v error=%v", retained, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_failure"); err != nil {
+		t.Fatal(err)
+	}
+	final, changed, err := store.CompleteDeploy(ctx, request)
+	if err != nil || !changed || final.Status != state.OperationFailed || final.Version != request.OperationVersion+1 {
+		t.Fatalf("failure did not commit: %+v changed=%v error=%v", final, changed, err)
+	}
+	if got, changed, err := store.CompleteDeploy(ctx, request); err != nil || changed || !bytes.Equal(got.Result, final.Result) {
+		t.Fatalf("failure did not replay: %+v changed=%v error=%v", got, changed, err)
+	}
+	different := failure
+	different.Terminal.Evidence = []byte(`{"startup-timeout":"2m"}`)
+	request.Failure = &different
+	if _, changed, err := store.CompleteDeploy(ctx, request); !errors.Is(err, state.ErrConflict) || changed {
+		t.Fatalf("changed terminal evidence reused the failure receipt: changed=%v error=%v", changed, err)
+	}
+}
+
+func TestCompleteDeployRejectsStartupFailureAfterReadinessOrSupersession(t *testing.T) {
+	for _, mode := range []string{"ready", "superseded"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			store := openStore(t, filepath.Join(t.TempDir(), "state.db"))
+			project, accepted, request, process := deployCompletionFixture(t, store)
+			if _, _, err := store.RecordDeployProcess(ctx, request.Selection, process); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "ready" {
+				recordDeployReadiness(t, store, request.Selection, process)
+			} else {
+				next := deployRequest(project, "next")
+				next.ExpectedVersion, next.ExpectedRevisionID = accepted.Selection.Version, accepted.Selection.RevisionID
+				if _, _, err := store.AcceptDeploy(ctx, next); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failure := terminalObservation(process, state.ProcessExited)
+			request.Failure = &failure
+			if op, changed, err := store.CompleteDeploy(ctx, request); !errors.Is(err, state.ErrConflict) || changed || op.ID != "" {
+				t.Fatalf("ineligible startup failed: %+v changed=%v error=%v", op, changed, err)
+			}
+			if retained, err := store.GetProcess(ctx, process.Scope, process.SlotID, process.GenerationID); err != nil || retained.Terminal != nil {
+				t.Fatalf("ineligible startup recorded terminal evidence: %+v error=%v", retained, err)
+			}
+		})
+	}
 }
 
 func recordDeployReadiness(t *testing.T, store *sqlite.Store, selection state.DeployGenerationSelection, process state.ProcessObservation) {
