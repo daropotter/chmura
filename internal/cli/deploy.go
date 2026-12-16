@@ -31,7 +31,7 @@ func newDeployCmd() *cobra.Command {
 			if endpoint == "" {
 				return &usageError{errors.New("deploy requires --endpoint")}
 			}
-			target, err := deployTarget(args[0])
+			target, err := projectTarget(args[0])
 			if err != nil {
 				return &usageError{err}
 			}
@@ -92,11 +92,11 @@ func submitDeploy(ctx context.Context, client *apiclient.Client, target apiclien
 	})
 }
 
-func deployTarget(address string) (apiclient.DeployTarget, error) {
+func projectTarget(address string) (apiclient.DeployTarget, error) {
 	space, project, _ := strings.Cut(address, "/")
 	for _, id := range []string{space, project} {
 		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/:\\ \t\r\n") {
-			return apiclient.DeployTarget{}, errors.New("deploy requires an explicit space/project address using stable IDs")
+			return apiclient.DeployTarget{}, errors.New("an explicit space/project address using stable IDs is required")
 		}
 	}
 	return apiclient.DeployTarget{SpaceID: space, ProjectID: project}, nil

@@ -98,6 +98,7 @@ func newServeCmd() *cobra.Command {
 				}
 				defer func() { result = errors.Join(result, database.Close()) }()
 				server.RegisterDeployRoutes(handler, database)
+				server.RegisterProjectStatusRoute(handler, database)
 				server.RegisterOperationRoute(handler, database)
 				server.RegisterOperationEventsRoute(cmd.Context(), handler, database)
 				if deployConfigPath != "" {
