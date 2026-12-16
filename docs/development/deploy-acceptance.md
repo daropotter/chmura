@@ -201,5 +201,21 @@ completion, a retry recovers the acknowledged operation without runtime I/O,
 including after a newer revision is accepted.
 
 The caller supplies authorization, placement and the retry or failure policy.
-Scheduling, cross-worker ownership and live traffic readiness publication are
-separate from this entry point.
+Cross-worker ownership and live traffic readiness publication are separate
+from this entry point.
+
+## Dispatch current deployments
+
+`server.DeployWorker` runs periodic passes over accepted deployments selected
+by SQLite. Each pass considers current pending work and current running work
+with this worker's start receipt. It skips terminal operations, standalone
+operations and superseded selections.
+
+Before admission, the worker plans the immutable manifest and obtains placement
+and a resolved image from its configured provider. It selects the supervisor
+for the registered cluster and invokes the deploy owner. After admission, each
+pass reconstructs the owner request from the persisted generation intent so a
+server restart or a changed placement response cannot alter that rollout.
+
+The worker is an internal entry point. Production wiring supplies the runtime
+and placement providers, the polling interval and an error reporter.

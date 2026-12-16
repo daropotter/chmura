@@ -32,27 +32,34 @@ func PrepareDeploy(ctx context.Context, store pendingDeployReader, operationID s
 	if err != nil {
 		return PreparedDeploy{}, err
 	}
-	project, err := parseDeployManifest(pending.Manifest)
+	return prepareDeploy(pending.Project, pending.ClusterID, pending.Selection, pending.OperationVersion, pending.Manifest)
+}
+
+func prepareDeploy(target state.Project, clusterID string, selection state.RevisionSelection, version int64, manifest []byte) (PreparedDeploy, error) {
+	project, err := parseDeployManifest(manifest)
 	if err != nil {
 		return PreparedDeploy{}, err
 	}
-	plan, err := planDeploy(project, pending.Project.Name)
+	plan, err := planDeploy(project, target.Name)
 	if err != nil {
 		return PreparedDeploy{}, err
 	}
 	return PreparedDeploy{
-		Project: pending.Project, ClusterID: pending.ClusterID, Selection: pending.Selection,
-		OperationVersion: pending.OperationVersion, Plan: *plan,
+		Project: target, ClusterID: clusterID, Selection: selection, OperationVersion: version, Plan: *plan,
 	}, nil
 }
 
 // StartPreparedDeploy records a guarded start using the versions captured by
 // preparation. The boolean distinguishes a new start from receipt replay.
 func StartPreparedDeploy(ctx context.Context, store deployStarter, prepared PreparedDeploy, idempotencyKey string) (state.Operation, bool, error) {
-	return store.StartDeploy(ctx, state.DeployStart{
+	return store.StartDeploy(ctx, deployStart(prepared, idempotencyKey))
+}
+
+func deployStart(prepared PreparedDeploy, idempotencyKey string) state.DeployStart {
+	return state.DeployStart{
 		SpaceID: prepared.Project.SpaceID, ProjectID: prepared.Project.ID,
 		OperationID: prepared.Selection.OperationID, OperationVersion: prepared.OperationVersion,
 		RevisionID: prepared.Selection.RevisionID, RevisionVersion: prepared.Selection.Version,
 		IdempotencyKey: idempotencyKey,
-	})
+	}
 }

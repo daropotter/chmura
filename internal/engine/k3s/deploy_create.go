@@ -41,14 +41,16 @@ type deployGenerationReader interface {
 // generation. The caller authorizes the target and serializes conflicting
 // runtime actions and admissions. Creation acknowledges an instance identity.
 func (c Creator) EnsureAdmittedDeploy(ctx context.Context, store deployGenerationReader, selection state.DeployGenerationSelection) (CreateResult, error) {
-	request, err := loadDeployInstanceRequest(ctx, store, selection)
+	request, err := LoadDeployInstanceRequest(ctx, store, selection)
 	if err != nil {
 		return CreateResult{}, err
 	}
 	return c.Ensure(ctx, request)
 }
 
-func loadDeployInstanceRequest(ctx context.Context, store deployGenerationReader, selection state.DeployGenerationSelection) (InstanceRequest, error) {
+// LoadDeployInstanceRequest recovers the validated plan and placement from the
+// current admitted generation for an authorized rollout.
+func LoadDeployInstanceRequest(ctx context.Context, store deployGenerationReader, selection state.DeployGenerationSelection) (InstanceRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return InstanceRequest{}, err
 	}
