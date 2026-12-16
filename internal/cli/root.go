@@ -54,6 +54,7 @@ orchestrator underneath.`,
 	root.AddCommand(newRemoteCmd())
 	root.AddCommand(newDeployCmd())
 	root.AddCommand(newStatusCmd())
+	root.AddCommand(newLogsCmd())
 	root.AddCommand(newOperationCmd())
 	return root
 }

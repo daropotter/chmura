@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -14,14 +14,24 @@ import (
 )
 
 func newStatusCmd() *cobra.Command {
+	return newProjectReadCmd("status", "Read a project's recorded deployment status", func(ctx context.Context, out io.Writer, client *apiclient.Client, target apiclient.DeployTarget, token string) error {
+		status, err := client.ProjectStatus(ctx, target, token)
+		if err != nil {
+			return err
+		}
+		return printProjectStatus(out, target, status)
+	})
+}
+
+func newProjectReadCmd(name, short string, read func(context.Context, io.Writer, *apiclient.Client, apiclient.DeployTarget, string) error) *cobra.Command {
 	var endpoint, caFile string
 	cmd := &cobra.Command{
-		Use:   "status <space-id>/<project-id>",
-		Short: "Read a project's recorded deployment status",
+		Use:   name + " <space-id>/<project-id>",
+		Short: short,
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if endpoint == "" {
-				return &usageError{errors.New("status requires --endpoint")}
+				return &usageError{fmt.Errorf("%s requires --endpoint", name)}
 			}
 			target, err := projectTarget(args[0])
 			if err != nil {
@@ -47,11 +57,7 @@ func newStatusCmd() *cobra.Command {
 			if _, err := client.Info(ctx); err != nil {
 				return err
 			}
-			status, err := client.ProjectStatus(ctx, target, token)
-			if err != nil {
-				return err
-			}
-			return printProjectStatus(cmd.OutOrStdout(), target, status)
+			return read(ctx, cmd.OutOrStdout(), client, target, token)
 		},
 	}
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "installation HTTPS endpoint")
