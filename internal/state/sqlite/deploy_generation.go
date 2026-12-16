@@ -16,11 +16,17 @@ const deployGenerationKeyPrefix = "deploy-generation:"
 // operation and both desired heads in one SQLite snapshot. The caller must
 // provide authorization and serialize execution with conflicting actions.
 func (s *Store) GetCurrentDeployGeneration(ctx context.Context, selection state.DeployGenerationSelection) (state.Generation, error) {
+	return currentDeployGeneration(ctx, s.db, selection)
+}
+
+func currentDeployGeneration(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, selection state.DeployGenerationSelection) (state.Generation, error) {
 	var generation state.Generation
 	var status state.OperationStatus
 	var currentRevision, currentGeneration bool
 	key := deployRecordKey(selection.OperationID)
-	err := s.db.QueryRowContext(ctx, `SELECT g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent, o.status,
+	err := db.QueryRowContext(ctx, `SELECT g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent, o.status,
 		`+deploySelectionIsCurrent+`, NOT EXISTS (SELECT 1 FROM generations newer
 			WHERE newer.scope = g.scope AND newer.slot_id = g.slot_id AND newer.version > g.version)
 		FROM `+deployRevisionJoin+`

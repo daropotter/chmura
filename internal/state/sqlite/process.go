@@ -23,14 +23,27 @@ import (
 // A canceled/lost response may follow commit; repeat the same request to recover.
 // Call outside probe callbacks.
 func (s *Store) RecordProcess(ctx context.Context, request state.ProcessObservation) (state.Process, bool, error) {
-	process, recorded, err := s.recordProcess(ctx, request)
+	return s.recordProcessObservation(ctx, request, nil)
+}
+
+// RecordDeployProcess binds a process while its admitted deploy is current and
+// running. The same transaction checks the deploy and records the observation.
+func (s *Store) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, request state.ProcessObservation) (state.Process, bool, error) {
+	if request.Scope != selection.ProjectID || request.SlotID != selection.SlotID || request.GenerationID != selection.GenerationID {
+		return state.Process{}, false, state.ErrConflict
+	}
+	return s.recordProcessObservation(ctx, request, &selection)
+}
+
+func (s *Store) recordProcessObservation(ctx context.Context, request state.ProcessObservation, deploy *state.DeployGenerationSelection) (state.Process, bool, error) {
+	process, recorded, err := s.recordProcess(ctx, request, deploy)
 	if err != nil && ctx.Err() != nil {
 		return state.Process{}, false, ctx.Err()
 	}
 	return process, recorded, err
 }
 
-func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservation) (state.Process, bool, error) {
+func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservation, deploy *state.DeployGenerationSelection) (state.Process, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Process{}, false, err
 	}
@@ -47,6 +60,11 @@ func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservat
 		return state.Process{}, false, fmt.Errorf("begin process observation: %w", err)
 	}
 	defer tx.Rollback()
+	if deploy != nil {
+		if _, err := currentDeployGeneration(ctx, tx, *deploy); err != nil {
+			return state.Process{}, false, err
+		}
+	}
 	process, err := scanProcess(tx.QueryRowContext(ctx, selectProcess, request.Scope, request.SlotID, request.GenerationID))
 	bound := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

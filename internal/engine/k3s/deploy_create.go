@@ -41,28 +41,36 @@ type deployGenerationReader interface {
 // generation. The caller authorizes the target and serializes conflicting
 // runtime actions and admissions. Creation acknowledges an instance identity.
 func (c Creator) EnsureAdmittedDeploy(ctx context.Context, store deployGenerationReader, selection state.DeployGenerationSelection) (CreateResult, error) {
-	if err := ctx.Err(); err != nil {
-		return CreateResult{}, err
-	}
-	if store == nil {
-		return CreateResult{}, errors.New("deploy instance requires a generation store")
-	}
-	generation, err := store.GetCurrentDeployGeneration(ctx, selection)
+	request, err := loadDeployInstanceRequest(ctx, store, selection)
 	if err != nil {
 		return CreateResult{}, err
 	}
+	return c.Ensure(ctx, request)
+}
+
+func loadDeployInstanceRequest(ctx context.Context, store deployGenerationReader, selection state.DeployGenerationSelection) (InstanceRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return InstanceRequest{}, err
+	}
+	if store == nil {
+		return InstanceRequest{}, errors.New("deploy instance requires a generation store")
+	}
+	generation, err := store.GetCurrentDeployGeneration(ctx, selection)
+	if err != nil {
+		return InstanceRequest{}, err
+	}
 	if generation.Scope != selection.ProjectID || generation.SlotID != selection.SlotID || generation.ID != selection.GenerationID ||
 		generation.OperationID != selection.OperationID || generation.Version != 1 {
-		return CreateResult{}, state.ErrConflict
+		return InstanceRequest{}, state.ErrConflict
 	}
 	var intent deployGenerationIntent
 	if err := yaml.UnmarshalWithOptions(generation.Intent, &intent, yaml.DisallowUnknownField()); err != nil || intent.Version != 1 || intent.Engine != "k3s" {
-		return CreateResult{}, fmt.Errorf("invalid deploy generation intent: %w", state.ErrConflict)
+		return InstanceRequest{}, fmt.Errorf("invalid deploy generation intent: %w", state.ErrConflict)
 	}
 	request := intent.Creation.request()
 	canonical, err := EncodeDeployGenerationIntent(generation.OperationID, request)
 	if err != nil || !bytes.Equal(canonical, generation.Intent) {
-		return CreateResult{}, fmt.Errorf("deploy generation intent does not match the creation request: %w", state.ErrConflict)
+		return InstanceRequest{}, fmt.Errorf("deploy generation intent does not match the creation request: %w", state.ErrConflict)
 	}
-	return c.Ensure(ctx, request)
+	return request, nil
 }
