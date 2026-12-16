@@ -117,3 +117,61 @@ func TestDeployWorkerDispatchesCurrentWorkAndRecoversAdmittedPlacement(t *testin
 		t.Fatalf("resumed deploy created another instance: creates=%d pods=%d", creates, pods)
 	}
 }
+
+func TestDeployWorkerRecoversStartWithoutAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	path, store, prepared := prepareDeployFixture(t)
+	interrupted := errors.New("interrupted before admission")
+	runtime := &podStore{}
+	monitor := k3s.Supervisor{Resolver: k3s.Resolver{Client: creationClient(t, runtime)}}
+	placements := 0
+	worker := server.DeployWorker{
+		Store: interruptedDeployAdmission{store, interrupted}, Slots: &supervision.SlotRunner{},
+		Runtime: func(context.Context, string) (k3s.Supervisor, error) { return monitor, nil },
+		Place: func(_ context.Context, work server.PreparedDeploy) (k3s.InstanceRequest, error) {
+			placements++
+			if work.OperationVersion != prepared.OperationVersion {
+				t.Fatalf("placement used the wrong start version: %d", work.OperationVersion)
+			}
+			instance := creationRequest(t)
+			instance.ResolvedImage = "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
+			return instance, nil
+		},
+	}
+	if err := worker.RunOnce(ctx); !errors.Is(err, interrupted) {
+		t.Fatalf("did not interrupt admission after start: %v", err)
+	}
+	if op, err := store.Get(ctx, prepared.Project.ID, prepared.Selection.OperationID); err != nil || op.Status != state.OperationRunning || op.Version != prepared.OperationVersion+1 {
+		t.Fatalf("start was not committed: %+v error=%v", op, err)
+	}
+	slot := prepared.Plan.ApplicationName + "/0"
+	if _, err := store.CurrentGeneration(ctx, prepared.Project.ID, slot); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("interrupted admission changed the slot: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	worker.Store, worker.Slots = reopened, &supervision.SlotRunner{}
+	if err := worker.RunOnce(ctx); !errors.Is(err, k3s.ErrInstanceUnavailable) {
+		t.Fatalf("worker did not resume through admission and instance creation: %v", err)
+	}
+	generation, err := reopened.CurrentGeneration(ctx, prepared.Project.ID, slot)
+	if err != nil || generation.OperationID != prepared.Selection.OperationID || generation.Version != 1 || placements != 2 {
+		t.Fatalf("worker did not admit the original deploy: %+v placements=%d error=%v", generation, placements, err)
+	}
+}
+
+type interruptedDeployAdmission struct {
+	*sqlite.Store
+	cause error
+}
+
+func (s interruptedDeployAdmission) AdmitDeployGeneration(context.Context, state.DeployGenerationRequest) (state.Generation, bool, error) {
+	return state.Generation{}, false, s.cause
+}
