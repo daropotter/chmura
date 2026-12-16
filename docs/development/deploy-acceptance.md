@@ -244,3 +244,17 @@ image declared by digest in `chmura.yaml`.
 The worker receives only operations for the configured space and project. The
 server waits for worker shutdown before closing SQLite. An installation started
 without `--deploy-config` provides the stateful acceptance and inspection API.
+
+## Read project deployment status
+
+`chmura status <space-id>/<project-id> --endpoint <https-url>` reads
+`GET /v1/spaces/{space}/projects/{project}/status` with the bootstrap
+administrator's credential from `CHMURA_TOKEN`. It uses the installation's
+usual TLS options.
+
+The response pairs the current accepted desired revision with its operation
+progress and any retained process observations in one SQLite snapshot. An
+existing project without a current accepted deploy returns an empty deployment.
+A foreign or missing project returns `404`. First readiness and any terminal
+cause describe recorded process history. Live traffic readiness has its own
+publication contract.

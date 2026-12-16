@@ -1,0 +1,45 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/daropotter/chmura/internal/state"
+)
+
+// GetProjectDeployStatus reads the current accepted deploy and its recorded
+// progress in one snapshot for a project in the authorized space.
+func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID string) (state.ProjectDeployStatus, error) {
+	var status state.ProjectDeployStatus
+	var ready sql.NullBool
+	var terminal state.ProcessTerminalCause
+	err := s.db.QueryRowContext(ctx, `SELECT p.id, COALESCE(r.id, ''), COALESCE(s.version, 0),
+		COALESCE(o.id, ''), COALESCE(o.kind, ''), COALESCE(o.status, ''), COALESCE(o.version, 0),
+		h.ever_ready, COALESCE(t.cause, '')
+		FROM projects p
+		LEFT JOIN revision_selections s ON s.project_id = p.id AND s.key_hash = ? || s.operation_id
+			AND `+deploySelectionIsCurrent+`
+		LEFT JOIN revisions r ON r.project_id = p.id AND r.id = s.revision_id AND r.key_hash = s.key_hash
+		LEFT JOIN operations o ON o.scope = p.id AND o.id = s.operation_id AND o.kind = 'deploy' AND r.id IS NOT NULL
+		LEFT JOIN generations g ON g.scope = p.id AND g.operation_id = o.id AND g.key_hash GLOB ?
+		LEFT JOIN generation_processes h ON h.scope = g.scope AND h.slot_id = g.slot_id AND h.generation_id = g.id
+		LEFT JOIN process_terminals t ON t.scope = h.scope AND t.slot_id = h.slot_id AND t.generation_id = h.generation_id
+		WHERE p.space_id = ? AND p.id = ?`, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
+		Scan(&status.ProjectID, &status.RevisionID, &status.RevisionVersion, &status.Operation.ID, &status.Operation.Kind,
+			&status.Operation.Status, &status.Operation.Version, &ready, &terminal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.ProjectDeployStatus{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.ProjectDeployStatus{}, fmt.Errorf("read project deploy status: %w", err)
+	}
+	if status.Operation.ID == "" {
+		return state.ProjectDeployStatus{ProjectID: status.ProjectID}, nil
+	}
+	if ready.Valid {
+		status.Process = &state.DeployProcessStatus{EverReady: ready.Bool, TerminalCause: terminal}
+	}
+	return status, nil
+}
