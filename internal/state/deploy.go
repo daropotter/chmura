@@ -64,11 +64,14 @@ type DeployGenerationSelection struct {
 }
 
 // DeployCompletion selects the single admitted slot of a running deploy and
-// the operation version to complete. The caller authorizes the target.
+// the operation version to complete. Failure carries owner-verified terminal
+// evidence when the bound process failed to reach readiness. The caller
+// authorizes the target.
 type DeployCompletion struct {
 	Selection        DeployGenerationSelection
 	OperationVersion int64
 	IdempotencyKey   string
+	Failure          *ProcessTerminalObservation
 }
 
 // DeployWork describes a current accepted deployment that can be dispatched.

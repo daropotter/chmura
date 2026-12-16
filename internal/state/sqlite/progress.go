@@ -26,7 +26,7 @@ func (s *Store) Update(ctx context.Context, request state.OperationUpdate) (stat
 type operationUpdate struct {
 	state.OperationUpdate
 	start    *state.DeployStart
-	complete *state.DeployGenerationSelection
+	complete *state.DeployCompletion
 }
 
 func (s *Store) updateOperation(ctx context.Context, request operationUpdate) (state.Operation, bool, error) {
@@ -74,7 +74,8 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 		// Keep start receipts distinct from ordinary progress updates.
 		keyHash = deployStartKeyPrefix + keyHash
 	}
-	if selection := request.complete; selection != nil {
+	if complete := request.complete; complete != nil {
+		selection := complete.Selection
 		if _, err := projectResult(tx.QueryRowContext(ctx, `SELECT id, name, space_id FROM projects WHERE space_id = ? AND id = ?`, selection.SpaceID, selection.ProjectID)); err != nil {
 			return state.Operation{}, false, err
 		}
@@ -89,6 +90,11 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 		if version != request.ExpectedVersion || status != request.Status || !bytes.Equal(result, request.Result) {
 			return state.Operation{}, false, state.ErrConflict
 		}
+		if request.complete != nil {
+			if err := acknowledgeDeployProcess(ctx, tx, *request.complete, true); err != nil {
+				return state.Operation{}, false, err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return state.Operation{}, false, fmt.Errorf("confirm operation update: %w", err)
 		}
@@ -100,8 +106,8 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 	if !current || op.Version != request.ExpectedVersion || !canAdvance(op.Status, request.Status) {
 		return state.Operation{}, false, state.ErrConflict
 	}
-	if selection := request.complete; selection != nil {
-		if err := requireReadyDeploy(ctx, tx, *selection); err != nil {
+	if request.complete != nil {
+		if err := acknowledgeDeployProcess(ctx, tx, *request.complete, false); err != nil {
 			return state.Operation{}, false, err
 		}
 	} else if request.start == nil && op.Kind == "deploy" && (request.Status == state.OperationRunning || request.Status == state.OperationSucceeded) {

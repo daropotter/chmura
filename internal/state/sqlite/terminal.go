@@ -30,22 +30,42 @@ func (s *Store) recordProcessTerminal(ctx context.Context, request state.Process
 	if err := ctx.Err(); err != nil {
 		return state.Process{}, false, err
 	}
-	terminal := request.Terminal
-	if strings.TrimSpace(request.Scope) == "" || strings.TrimSpace(request.SlotID) == "" || strings.TrimSpace(request.GenerationID) == "" ||
-		strings.TrimSpace(request.IdempotencyKey) == "" || len(request.Identity) == 0 || request.StartedAt.IsZero() ||
-		terminal.OccurredAt.IsZero() || terminal.OccurredAt.Before(request.StartedAt) || len(terminal.Evidence) == 0 ||
-		(terminal.Cause != state.ProcessExited && terminal.Cause != state.ProcessStartupTimeout && terminal.Cause != state.ProcessUnhealthy) {
-		return state.Process{}, false, errors.New("process terminal requires scope, slot, generation, key, exact process/start and valid cause, time and evidence")
-	}
-	occurred, err := terminal.OccurredAt.UTC().MarshalText()
+	occurred, err := processTerminalTime(request)
 	if err != nil {
-		return state.Process{}, false, fmt.Errorf("encode process terminal time: %w", err)
+		return state.Process{}, false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("begin process terminal: %w", err)
 	}
 	defer tx.Rollback()
+	process, recorded, err := recordProcessTerminalInTx(ctx, tx, request, occurred, true)
+	if err != nil {
+		return state.Process{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return state.Process{}, false, fmt.Errorf("commit process terminal: %w", err)
+	}
+	return process, recorded, nil
+}
+
+func processTerminalTime(request state.ProcessTerminalObservation) (string, error) {
+	terminal := request.Terminal
+	if strings.TrimSpace(request.Scope) == "" || strings.TrimSpace(request.SlotID) == "" || strings.TrimSpace(request.GenerationID) == "" ||
+		strings.TrimSpace(request.IdempotencyKey) == "" || len(request.Identity) == 0 || request.StartedAt.IsZero() ||
+		terminal.OccurredAt.IsZero() || terminal.OccurredAt.Before(request.StartedAt) || len(terminal.Evidence) == 0 ||
+		(terminal.Cause != state.ProcessExited && terminal.Cause != state.ProcessStartupTimeout && terminal.Cause != state.ProcessUnhealthy) {
+		return "", errors.New("process terminal requires scope, slot, generation, key, exact process/start and valid cause, time and evidence")
+	}
+	occurred, err := terminal.OccurredAt.UTC().MarshalText()
+	if err != nil {
+		return "", fmt.Errorf("encode process terminal time: %w", err)
+	}
+	return string(occurred), nil
+}
+
+func recordProcessTerminalInTx(ctx context.Context, tx *sql.Tx, request state.ProcessTerminalObservation, occurred string, allowNew bool) (state.Process, bool, error) {
+	terminal := request.Terminal
 	process, err := scanProcess(tx.QueryRowContext(ctx, selectProcess, request.Scope, request.SlotID, request.GenerationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.Process{}, false, state.ErrNotFound
@@ -66,10 +86,10 @@ func (s *Store) recordProcessTerminal(ctx context.Context, request state.Process
 		if previousKey != keyHash || previous.Cause != terminal.Cause || !previous.OccurredAt.Equal(terminal.OccurredAt) || !bytes.Equal(previous.Evidence, terminal.Evidence) {
 			return state.Process{}, false, state.ErrConflict
 		}
-		if err := tx.Commit(); err != nil {
-			return state.Process{}, false, fmt.Errorf("confirm process terminal: %w", err)
-		}
 		return process, false, nil
+	}
+	if !allowNew {
+		return state.Process{}, false, state.ErrConflict
 	}
 	head, err := scanGeneration(tx.QueryRowContext(ctx, currentGenerationQuery, request.Scope, request.SlotID))
 	if err != nil {
@@ -80,15 +100,12 @@ func (s *Store) recordProcessTerminal(ctx context.Context, request state.Process
 		return state.Process{}, false, state.ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO process_terminals (scope, slot_id, generation_id, key_hash, cause, occurred_at, evidence) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		request.Scope, request.SlotID, request.GenerationID, keyHash, terminal.Cause, string(occurred), terminal.Evidence); err != nil {
+		request.Scope, request.SlotID, request.GenerationID, keyHash, terminal.Cause, occurred, terminal.Evidence); err != nil {
 		return state.Process{}, false, fmt.Errorf("retain process terminal and receipt: %w", err)
 	}
 	process, err = scanProcess(tx.QueryRowContext(ctx, selectProcess, request.Scope, request.SlotID, request.GenerationID))
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read retained process terminal: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return state.Process{}, false, fmt.Errorf("commit process terminal: %w", err)
 	}
 	return process, true, nil
 }
