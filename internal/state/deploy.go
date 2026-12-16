@@ -43,6 +43,24 @@ type DeployStart struct {
 	IdempotencyKey   string
 }
 
+// DeployPreflightCause is a deterministic reason a pending deploy cannot start.
+type DeployPreflightCause string
+
+const (
+	DeployImageDigestRequired DeployPreflightCause = "image-digest-required"
+	DeployUnsupportedPlan     DeployPreflightCause = "unsupported-plan"
+)
+
+// DeployPreflightFailure selects an accepted deployment that cannot run with
+// the configured executor. The caller authorizes the target and verifies the cause.
+type DeployPreflightFailure struct {
+	SpaceID          string
+	Selection        RevisionSelection
+	OperationVersion int64
+	IdempotencyKey   string
+	Cause            DeployPreflightCause
+}
+
 // DeployGenerationRequest binds the first generation of a slot to the
 // revision and running version of a guarded deploy. Generation.Intent is the
 // owner's canonical execution input. Generation.ExpectedVersion must be zero.
