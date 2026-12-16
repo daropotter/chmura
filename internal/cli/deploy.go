@@ -22,12 +22,9 @@ func newDeployCmd() *cobra.Command {
 	var detach bool
 	cmd := &cobra.Command{
 		Use:   "deploy <space-id>/<project-id>",
-		Short: "Submit an application deployment",
+		Short: "Deploy an application and watch its progress",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !detach {
-				return &usageError{errors.New("deploy requires --detach until operation watching is available")}
-			}
 			if endpoint == "" {
 				return &usageError{errors.New("deploy requires --endpoint")}
 			}
@@ -57,7 +54,11 @@ func newDeployCmd() *cobra.Command {
 			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Deploy target %s/%s at %s\n", target.SpaceID, target.ProjectID, endpoint); err != nil {
 				return err
 			}
-			receipt, err := submitDeploy(cmd.Context(), client, target, token, declaration)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+			defer stop()
+			restore := context.AfterFunc(ctx, stop)
+			defer restore()
+			receipt, err := submitDeploy(ctx, client, target, token, declaration)
 			if errors.Is(err, apiclient.ErrDeployRequestTooLarge) {
 				return &usageError{err}
 			}
@@ -67,7 +68,10 @@ func newDeployCmd() *cobra.Command {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), receipt.OperationID); err != nil {
 				return fmt.Errorf("deploy accepted as %s, could not print operation ID: %w", receipt.OperationID, err)
 			}
-			return nil
+			if detach {
+				return nil
+			}
+			return followOperation(ctx, cmd.ErrOrStderr(), client, receipt.OperationID, token)
 		},
 	}
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "installation HTTPS endpoint")
@@ -78,8 +82,6 @@ func newDeployCmd() *cobra.Command {
 }
 
 func submitDeploy(ctx context.Context, client *apiclient.Client, target apiclient.DeployTarget, token, declaration string) (api.DeployAccepted, error) {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
-	defer stop()
 	if _, err := client.Info(ctx); err != nil {
 		return api.DeployAccepted{}, err
 	}

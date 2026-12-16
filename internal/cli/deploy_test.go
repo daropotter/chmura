@@ -163,7 +163,7 @@ func TestDeployReportsConflictAndCancellation(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 	})
 	fixture, ca := startDeployCLIServer(t, handler)
-	args := []string{"deploy", "sp_test/prj_test", "--endpoint", fixture.URL, "--ca-cert", ca, "--file", manifest, "--detach"}
+	args := []string{"deploy", "sp_test/prj_test", "--endpoint", fixture.URL, "--ca-cert", ca, "--file", manifest}
 	var out, stderr bytes.Buffer
 	if code := Execute(args, &out, &stderr); code != 3 || out.Len() != 0 || !strings.Contains(stderr.String(), "409") {
 		t.Errorf("deploy conflict exit = %d, want state conflict and no receipt", code)
@@ -192,12 +192,11 @@ func TestDeployRequiresExplicitInputs(t *testing.T) {
 	writeFile(t, invalidManifest, "version: [")
 	for _, tc := range []struct {
 		name, target, file, signal string
-		detach, credential         bool
+		credential                 bool
 	}{
-		{"missing detach", "sp_test/prj_test", validManifest, "--detach", false, true},
-		{"missing credential", "sp_test/prj_test", validManifest, "CHMURA_TOKEN", true, false},
-		{"missing space", "prj_test", validManifest, "space/project", true, true},
-		{"invalid manifest", "sp_test/prj_test", invalidManifest, "manifest", true, true},
+		{"missing credential", "sp_test/prj_test", validManifest, "CHMURA_TOKEN", false},
+		{"missing space", "prj_test", validManifest, "space/project", true},
+		{"invalid manifest", "sp_test/prj_test", invalidManifest, "manifest", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token := ""
@@ -206,9 +205,6 @@ func TestDeployRequiresExplicitInputs(t *testing.T) {
 			}
 			t.Setenv("CHMURA_TOKEN", token)
 			args := []string{"deploy", tc.target, "--endpoint", fixture.URL, "--ca-cert", ca, "--file", tc.file}
-			if tc.detach {
-				args = append(args, "--detach")
-			}
 			var out, stderr bytes.Buffer
 			if code := Execute(args, &out, &stderr); code != ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), tc.signal) {
 				t.Errorf("deploy exit = %d, want usage error explaining %q", code, tc.signal)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 
@@ -85,14 +86,17 @@ func watchOperation(cmd *cobra.Command, client *apiclient.Client, id, token stri
 	if _, err := client.Info(ctx); err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
+	return followOperation(ctx, cmd.OutOrStdout(), client, id, token)
+}
+
+func followOperation(ctx context.Context, out io.Writer, client *apiclient.Client, id, token string) error {
 	terminal, err := client.WatchOperation(ctx, id, token, func(snapshot api.OperationSnapshot) error {
 		_, err := fmt.Fprintf(out, "Operation %s (%q) at version %d: %q\n",
 			snapshot.OperationID, snapshot.Kind, snapshot.Version, snapshot.Status)
 		return err
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("watch operation %s: %w", id, err)
 	}
 	if terminal.Status != "succeeded" {
 		return fmt.Errorf("operation %s ended with status %q", id, terminal.Status)
