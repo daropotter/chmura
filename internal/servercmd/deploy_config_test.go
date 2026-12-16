@@ -21,6 +21,7 @@ import (
 
 	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/apiclient"
+	"github.com/daropotter/chmura/internal/cli"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
@@ -31,7 +32,20 @@ import (
 )
 
 func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	for _, step := range []struct {
+		name        string
+		exitStartup bool
+	}{
+		{name: "ready"},
+		{name: "startup exit", exitStartup: true},
+	} {
+		t.Run(step.name, func(t *testing.T) { exerciseConfiguredDeploy(t, step.exitStartup) })
+	}
+}
+
+func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
@@ -41,6 +55,7 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	}
 	defer store.Close()
 	token := strings.Repeat("a", 64)
+	t.Setenv("CHMURA_TOKEN", token)
 	digest, err := identity.AdminTokenDigest([]byte(token))
 	if err != nil {
 		t.Fatal(err)
@@ -67,23 +82,28 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	defer app.Close()
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	image := "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
-	submit := func(name string) (state.Project, state.Operation) {
+	register := func(name string) state.Project {
 		t.Helper()
 		project, _, err := store.CreateProject(ctx, state.CreateProjectRequest{Name: name, SpaceID: space.ID, IdempotencyKey: name})
 		if err != nil {
 			t.Fatal(err)
 		}
-		manifest := fmt.Sprintf("version: 1\nname: %s\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n", name, image, port)
-		deploy, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{
-			SpaceID: space.ID, ProjectID: project.ID, IdempotencyKey: "deploy", Manifest: []byte(manifest),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return project, deploy.Operation
+		return project
 	}
-	project, selected := submit("shop")
-	otherProject, other := submit("other")
+	manifest := func(name string) []byte {
+		return fmt.Appendf(nil, "version: 1\nname: %s\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n", name, image, port)
+	}
+	project, otherProject := register("shop"), register("other")
+	manifestPath := filepath.Join(dir, "chmura.yaml")
+	if err := os.WriteFile(manifestPath, manifest(project.Name), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{
+		SpaceID: space.ID, ProjectID: otherProject.ID, IdempotencyKey: "deploy", Manifest: manifest(otherProject.Name),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var pod atomic.Pointer[corev1.Pod]
 	var creates atomic.Int32
 	var replaceDuringLogs atomic.Bool
@@ -121,6 +141,14 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 					Name: created.Spec.Containers[0].Name, ContainerID: "containerd://test",
 					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}},
 				}},
+			}
+			if exitStartup {
+				created.Status.Phase = corev1.PodFailed
+				container := &created.Status.ContainerStatuses[0]
+				container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ContainerID: container.ContainerID, StartedAt: container.State.Running.StartedAt,
+					FinishedAt: metav1.Now(), ExitCode: 1, Reason: "Error",
+				}}
 			}
 			pod.Store(&created)
 			w.WriteHeader(http.StatusCreated)
@@ -179,26 +207,40 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	if err := os.WriteFile(config, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	httpClient, endpoint, stop := startDeployServer(t, path, "--deploy-config", config)
+	certPath, keyPath, httpClient := commandTLSFixture(t)
+	endpoint, stop := runDeployServer(t, append(stateServeArgs(certPath, keyPath, path), "--deploy-config", config))
 	defer stop()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		op, err := store.Get(ctx, project.ID, selected.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if op.Status == state.OperationSucceeded {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("configured deploy did not finish: status=%q creates=%d probes=%d", op.Status, creates.Load(), probes.Load())
-		case <-ticker.C:
-		}
+	var stdout, stderr bytes.Buffer
+	wantExit, wantStatus, wantProcess := cli.ExitOK, state.OperationSucceeded, "First readiness recorded: yes"
+	if exitStartup {
+		wantExit, wantStatus, wantProcess = cli.ExitError, state.OperationFailed, "runtime-exit"
 	}
-	if op, err := store.Get(ctx, otherProject.ID, other.ID); err != nil || op.Status != state.OperationPending || creates.Load() != 1 || probes.Load() == 0 {
+	targetArgs := []string{space.ID + "/" + project.ID, "--endpoint", endpoint, "--ca-cert", certPath}
+	deployArgs := append(append([]string{"deploy"}, targetArgs...), "--file", manifestPath)
+	if code := cli.ExecuteContext(ctx, deployArgs, &stdout, &stderr); code != wantExit || !strings.Contains(stderr.String(), string(wantStatus)) {
+		t.Fatalf("foreground deploy exited %d, want %d with %q; diagnostic=%q", code, wantExit, wantStatus, stderr.String())
+	}
+	id := strings.TrimSpace(stdout.String())
+	if op, err := store.Get(ctx, project.ID, id); err != nil || op.Status != wantStatus {
+		t.Fatalf("deploy receipt %q progress=%s want=%q error=%v", id, op.Status, wantStatus, err)
+	}
+	if op, err := store.Get(ctx, otherProject.ID, other.Operation.ID); err != nil || op.Status != state.OperationPending || creates.Load() != 1 || (probes.Load() == 0) != exitStartup {
 		t.Fatalf("unexpected scope or readiness: other=%s creates=%d probes=%d error=%v", op.Status, creates.Load(), probes.Load(), err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.ExecuteContext(ctx, append([]string{"status"}, targetArgs...), &stdout, &stderr); code != cli.ExitOK ||
+		!strings.Contains(stdout.String(), id) || !strings.Contains(stdout.String(), string(wantStatus)) || !strings.Contains(stdout.String(), wantProcess) {
+		t.Fatalf("CLI status exit=%d output=%q error=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	logArgs := append(append([]string{"logs"}, targetArgs...), "--tail", "2")
+	if code := cli.ExecuteContext(ctx, logArgs, &stdout, &stderr); code != cli.ExitOK || stdout.String() != logOutput {
+		t.Fatalf("CLI logs exit=%d bytes=%q error=%q", code, stdout.String(), stderr.String())
+	}
+	if exitStartup {
+		return
 	}
 	logs, err := apiclient.New(endpoint, httpClient)
 	if err != nil {
