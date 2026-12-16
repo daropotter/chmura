@@ -30,7 +30,6 @@ func deployReadinessFixture(t *testing.T, ctx context.Context, app http.HandlerF
 	runtime.mu.Lock()
 	pod := runtime.pods[created.Identity.PodName].DeepCopy()
 	runtime.mu.Unlock()
-	pod.Status.PodIP = "192.0.2.1"
 	client := apiClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("readiness changed runtime: %s", r.Method)
