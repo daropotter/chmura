@@ -27,7 +27,7 @@ applications:
       ready: {successes: 2}
 `
 
-func deployCreationFixture(t *testing.T, replaceIntent func([]byte) []byte) (string, *sqlite.Store, state.DeployGenerationSelection) {
+func prepareDeployFixture(t *testing.T) (string, *sqlite.Store, server.PreparedDeploy) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
@@ -58,10 +58,17 @@ func deployCreationFixture(t *testing.T, replaceIntent func([]byte) []byte) (str
 	if err != nil {
 		t.Fatal(err)
 	}
+	return path, store, prepared
+}
+
+func deployCreationFixture(t *testing.T, replaceIntent func([]byte) []byte) (string, *sqlite.Store, state.DeployGenerationSelection) {
+	t.Helper()
+	ctx := context.Background()
+	path, store, prepared := prepareDeployFixture(t)
 	request := creationRequest(t)
 	request.Plan = prepared.Plan
 	request.ResolvedImage = "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
-	intent, err := k3s.EncodeDeployGenerationIntent(accepted.Operation.ID, request)
+	intent, err := k3s.EncodeDeployGenerationIntent(prepared.Selection.OperationID, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,16 +80,16 @@ func deployCreationFixture(t *testing.T, replaceIntent func([]byte) []byte) (str
 		t.Fatalf("start deploy: started=%v error=%v", started, err)
 	}
 	generation, created, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
-		SpaceID: space.ID, RevisionID: prepared.Selection.RevisionID, RevisionVersion: prepared.Selection.Version,
+		SpaceID: prepared.Project.SpaceID, RevisionID: prepared.Selection.RevisionID, RevisionVersion: prepared.Selection.Version,
 		OperationVersion: running.Version, Generation: state.GenerationRequest{
-			Scope: project.ID, SlotID: "web/0", ID: "initial", OperationID: running.ID, IdempotencyKey: "admit", Intent: intent,
+			Scope: prepared.Project.ID, SlotID: "web/0", ID: "initial", OperationID: running.ID, IdempotencyKey: "admit", Intent: intent,
 		},
 	})
 	if err != nil || !created {
 		t.Fatalf("admit deploy generation: created=%v error=%v", created, err)
 	}
 	return path, store, state.DeployGenerationSelection{
-		SpaceID: space.ID, ProjectID: project.ID, SlotID: generation.SlotID, GenerationID: generation.ID, OperationID: running.ID,
+		SpaceID: prepared.Project.SpaceID, ProjectID: prepared.Project.ID, SlotID: generation.SlotID, GenerationID: generation.ID, OperationID: running.ID,
 	}
 }
 

@@ -185,3 +185,21 @@ committed result after reopen or supersession. Changes to the expected version,
 slot or generation under the same key conflict. This is the guarded entry point
 for fresh success on accepted deploys. Generic progress still records failure
 and cancellation and replays previously committed receipts.
+
+## Run the prepared deploy
+
+`k3s.DeployOwner.Run` takes the prepared start, chosen slot and generation, and
+the instance plan with explicit image digest, namespace, node and allocation.
+It validates the instance intent before starting the operation. A shared
+process-local slot runner serializes start, admission, creation, first
+readiness and completion with other owner actions for that slot.
+
+If the process has yet to start or a step returns an ambiguous error, the caller
+can retry the same request. The persisted start and admission receipts and
+creation key recover the same generation and instance. After a successful
+completion, a retry recovers the acknowledged operation without runtime I/O,
+including after a newer revision is accepted.
+
+The caller supplies authorization, placement and the retry or failure policy.
+Scheduling, cross-worker ownership and live traffic readiness publication are
+separate from this entry point.

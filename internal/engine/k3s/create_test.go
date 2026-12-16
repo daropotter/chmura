@@ -117,6 +117,11 @@ func creationClient(t *testing.T, store *podStore) *coreclient.CoreV1Client {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(&pod)
 		case http.MethodGet:
+			if r.URL.Query().Get("watch") == "true" {
+				openWatch(w)
+				<-r.Context().Done()
+				return
+			}
 			name := strings.TrimPrefix(r.URL.Path, prefix+"/")
 			store.mu.Lock()
 			store.gets++

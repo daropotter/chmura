@@ -20,6 +20,7 @@ func startDeployFixtureProcess(runtime *podStore, identity k3s.PodIdentity) time
 	defer runtime.mu.Unlock()
 	pod := runtime.pods[identity.PodName]
 	pod.Status.Phase = corev1.PodRunning
+	pod.Status.PodIP = "192.0.2.1"
 	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
 		Name: identity.ContainerName, ContainerID: "containerd://deploy-process", Ready: true,
 		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started)}},
