@@ -63,7 +63,7 @@ func (r Resolver) BindRestartSuccessor(ctx context.Context, history RestartSucce
 		return ResumeRequest{}, cause
 	}
 	if errors.Is(err, state.ErrNotFound) {
-		ref, started, err := r.discoverRestartSuccessor(ctx, intent.Next.request(), identity)
+		ref, started, err := r.discoverStartedInstance(ctx, intent.Next.request(), identity)
 		if err != nil {
 			return ResumeRequest{}, err
 		}
@@ -119,19 +119,19 @@ func checkRestartSuccessorHead(ctx context.Context, history RestartSuccessorStor
 	return nil
 }
 
-func (r Resolver) discoverRestartSuccessor(ctx context.Context, request InstanceRequest, identity PodIdentity) (Instance, time.Time, error) {
+func (r Resolver) discoverStartedInstance(ctx context.Context, request InstanceRequest, identity PodIdentity) (Instance, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return Instance{}, time.Time{}, err
 	}
 	if r.Client == nil {
-		return Instance{}, time.Time{}, errors.New("unbound restart successor discovery requires an explicit runtime client")
+		return Instance{}, time.Time{}, errors.New("process discovery requires an explicit runtime client")
 	}
 	pod, err := r.Client.Pods(identity.Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
 	if cause := ctx.Err(); cause != nil {
 		return Instance{}, time.Time{}, cause
 	}
 	if err != nil {
-		return Instance{}, time.Time{}, fmt.Errorf("read restart successor runtime: %w", err)
+		return Instance{}, time.Time{}, fmt.Errorf("read instance runtime: %w", err)
 	}
 	if pod == nil || pod.Namespace != identity.Namespace || pod.Name != identity.PodName || string(pod.UID) != identity.PodUID {
 		return Instance{}, time.Time{}, ErrStaleInstance

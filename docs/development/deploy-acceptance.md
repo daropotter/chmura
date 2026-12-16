@@ -149,3 +149,14 @@ a lost reply uses the same generation and creation key.
 The owner authorizes the target and serializes conflicting work for the duration
 of creation. The returned identity acknowledges creation. Process binding,
 readiness and recording the rollout outcome are separate steps.
+
+## Bind the observed process
+
+`Resolver.BindDeployProcess` takes the acknowledged instance and matches it to
+the admitted runtime intent. Once k3s reports a container ID and start time,
+the adapter records both under the admitted slot generation. SQLite checks the
+running operation and current revision and generation in the write transaction.
+
+A retry can recover the same binding from SQLite after a worker restart. The
+returned process reference and admitted plan supply the inputs for readiness
+supervision, which owns readiness observations and the rollout outcome.
