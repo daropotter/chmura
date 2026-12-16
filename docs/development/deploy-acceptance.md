@@ -248,6 +248,11 @@ watching Pods in the existing namespace. The server must be able to reach the
 Pod address for the manifest's HTTP or TCP readiness check. Use a prebuilt
 image declared by digest in `chmura.yaml`.
 
+The worker records `failed` before starting an accepted deployment if the
+configured placement requires a digest that the declaration lacks or the
+executor rejects its readiness plan. SQLite checks the current desired
+revision and pending operation version when writing this result.
+
 The worker receives only operations for the configured space and project. The
 server waits for worker shutdown before closing SQLite. An installation started
 without `--deploy-config` provides the stateful acceptance and inspection API.
