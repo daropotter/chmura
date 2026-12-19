@@ -267,7 +267,8 @@ usual TLS options.
 The response pairs the current accepted desired revision with its operation
 progress and any retained process observations in one SQLite snapshot. An
 existing project without a current accepted deploy returns an empty deployment.
-A foreign or missing project returns `404`. First readiness and any terminal
+A foreign or missing project returns `404`. The CLI reports a verified failure
+cause when the deploy operation recorded one. First readiness and any terminal
 cause describe recorded process history. Live traffic readiness has its own
 publication contract.
 

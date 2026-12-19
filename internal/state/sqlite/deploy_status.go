@@ -15,11 +15,12 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 	var status state.ProjectDeployStatus
 	var ready sql.NullBool
 	var terminal state.ProcessTerminalCause
+	var failure []byte
 	err := s.db.QueryRowContext(ctx, `SELECT p.id, COALESCE(r.id, ''), COALESCE(s.version, 0),
 		COALESCE(o.id, ''), COALESCE(o.kind, ''), COALESCE(o.status, ''), COALESCE(o.version, 0),
-		h.ever_ready, COALESCE(t.cause, '') `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
+		h.ever_ready, COALESCE(t.cause, ''), `+deployFailureResult+` `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
 		Scan(&status.ProjectID, &status.RevisionID, &status.RevisionVersion, &status.Operation.ID, &status.Operation.Kind,
-			&status.Operation.Status, &status.Operation.Version, &ready, &terminal)
+			&status.Operation.Status, &status.Operation.Version, &ready, &terminal, &failure)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.ProjectDeployStatus{}, state.ErrNotFound
 	}
@@ -29,6 +30,7 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 	if status.Operation.ID == "" {
 		return state.ProjectDeployStatus{ProjectID: status.ProjectID}, nil
 	}
+	status.Operation.FailureCause = deployFailureCause(failure)
 	if ready.Valid {
 		status.Process = &state.DeployProcessStatus{EverReady: ready.Bool, TerminalCause: terminal}
 	}

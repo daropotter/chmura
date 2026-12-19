@@ -19,17 +19,41 @@ import (
 // ID. The caller must have installation-wide authorization.
 func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.OperationProgress, error) {
 	var progress state.OperationProgress
-	err := s.db.QueryRowContext(ctx, `SELECT o.id, o.kind, o.status, o.version FROM operations o
+	var failure []byte
+	err := s.db.QueryRowContext(ctx, `SELECT o.id, o.kind, o.status, o.version, `+deployFailureResult+` FROM operations o
 		WHERE o.id = ? AND o.kind = 'deploy' AND EXISTS (
 			SELECT 1 FROM revision_selections r WHERE r.project_id = o.scope AND r.operation_id = o.id AND r.key_hash = ?
-		)`, id, deployRecordKey(id)).Scan(&progress.ID, &progress.Kind, &progress.Status, &progress.Version)
+		)`, id, deployRecordKey(id)).Scan(&progress.ID, &progress.Kind, &progress.Status, &progress.Version, &failure)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.OperationProgress{}, state.ErrNotFound
 	}
 	if err != nil {
 		return state.OperationProgress{}, fmt.Errorf("read deploy progress: %w", err)
 	}
+	progress.FailureCause = deployFailureCause(failure)
 	return progress, nil
+}
+
+// Only guarded deploy transitions record results with a public failure cause.
+const deployFailureResult = `(SELECT u.result FROM operation_updates u
+	WHERE o.status = 'failed' AND u.operation_id = o.id AND u.status = 'failed'
+	AND u.expected_version = o.version - 1
+	AND (u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
+
+func deployFailureCause(result []byte) string {
+	var failure struct {
+		Cause string `json:"cause"`
+	}
+	if len(result) == 0 || json.Unmarshal(result, &failure) != nil {
+		return ""
+	}
+	switch failure.Cause {
+	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan),
+		string(state.ProcessStartupTimeout), string(state.ProcessExited):
+		return failure.Cause
+	default:
+		return ""
+	}
 }
 
 // GetPendingDeploy reads the accepted operation, its immutable revision and

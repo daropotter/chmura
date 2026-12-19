@@ -40,12 +40,13 @@ type Operation struct {
 	Result  []byte
 }
 
-// OperationProgress is the recorded status and version of an operation.
+// OperationProgress is the recorded status, version and public failure cause of an operation.
 type OperationProgress struct {
-	ID      string
-	Kind    string
-	Status  OperationStatus
-	Version int64
+	ID           string
+	Kind         string
+	Status       OperationStatus
+	Version      int64
+	FailureCause string
 }
 
 // OperationUpdate records one owner-authorized transition. Its opaque key is

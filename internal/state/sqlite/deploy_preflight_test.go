@@ -62,3 +62,29 @@ func TestFailPendingDeployChecksCurrentPendingVersionAndReplays(t *testing.T) {
 		t.Fatalf("running deploy accepted pending failure: changed=%v error=%v", changed, err)
 	}
 }
+
+func TestDeployProgressKeepsGenericFailureResultPrivate(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t, filepath.Join(t.TempDir(), "state.db"))
+	project := registeredProject(t, store, "test", "shop")
+	deploy, _, err := store.AcceptDeploy(ctx, deployRequest(project, "deploy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: deploy.Operation.ID, ExpectedVersion: deploy.Operation.Version,
+		IdempotencyKey: "deploy-preflight-failure:generic", Status: state.OperationFailed,
+		Result: []byte(`{"cause":"unsupported-plan","detail":"private result"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err := store.GetDeployProgress(ctx, failed.ID)
+	if err != nil || progress.Status != state.OperationFailed || progress.FailureCause != "" {
+		t.Fatalf("read deploy progress: %+v, error=%v", progress, err)
+	}
+	status, err := store.GetProjectDeployStatus(ctx, project.SpaceID, project.ID)
+	if err != nil || status.Operation.Status != state.OperationFailed || status.Operation.FailureCause != "" {
+		t.Fatalf("read project deploy status: %+v, error=%v", status, err)
+	}
+}

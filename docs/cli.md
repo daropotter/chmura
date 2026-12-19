@@ -328,7 +328,7 @@ The command prints the target to stderr and writes the operation ID to stdout
 once the server accepts the deploy. It follows recorded progress on stderr and
 exits `0` for `succeeded` or `1` for `failed`, `canceled` or a stream that ends
 before a terminal state. Pass `--detach` to exit successfully as soon as the ID
-is printed.
+is printed. A recorded failure cause appears in the terminal error when available.
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 
@@ -349,7 +349,8 @@ chmura operation inspect op_71f28a --endpoint https://chmura.home:7443 \
 ```
 
 The command prints the operation ID, kind, current recorded status, and
-operation version. The exit code reports whether inspection succeeded. Reading
+operation version, plus the failure cause when available. The exit code reports
+whether inspection succeeded. Reading
 a `failed` or `canceled` operation successfully exits `0`. Each invocation reads
 one snapshot.
 
@@ -365,7 +366,8 @@ chmura operation watch op_71f28a --endpoint https://chmura.home:7443 \
 
 The command prints the current snapshot and each newer snapshot it receives.
 It exits `0` for `succeeded` and `1` for `failed`, `canceled`, or a stream that
-ends before a terminal state. Ctrl+C ends the local watch with exit `130`.
+ends before a terminal state. A recorded failure cause appears in the terminal
+error when available. Ctrl+C ends the local watch with exit `130`.
 Each new watch starts with the latest state of the same operation.
 
 ## Command reference

@@ -227,9 +227,11 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) 
 	defer stop()
 	var stdout, stderr bytes.Buffer
 	wantExit, wantStatus, wantProcess := cli.ExitOK, state.OperationSucceeded, "First readiness recorded: yes"
+	wantCause := preflight
 	wantCreates, wantProbe := int32(1), true
 	if exitStartup {
 		wantExit, wantStatus, wantProcess = cli.ExitError, state.OperationFailed, "runtime-exit"
+		wantCause = "runtime-exit"
 		wantProbe = false
 	}
 	if preflight != "" {
@@ -240,6 +242,9 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) 
 	deployArgs := append(append([]string{"deploy"}, targetArgs...), "--file", manifestPath)
 	if code := cli.ExecuteContext(ctx, deployArgs, &stdout, &stderr); code != wantExit || !strings.Contains(stderr.String(), string(wantStatus)) {
 		t.Fatalf("foreground deploy exited %d, want %d with %q; diagnostic=%q", code, wantExit, wantStatus, stderr.String())
+	}
+	if wantCause != "" && !strings.Contains(stderr.String(), wantCause) {
+		t.Fatalf("foreground deploy omitted the failure cause %q: %s", wantCause, stderr.String())
 	}
 	id := strings.TrimSpace(stdout.String())
 	if op, err := store.Get(ctx, project.ID, id); err != nil || op.Status != wantStatus ||
@@ -254,6 +259,17 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) 
 	if code := cli.ExecuteContext(ctx, append([]string{"status"}, targetArgs...), &stdout, &stderr); code != cli.ExitOK ||
 		!strings.Contains(stdout.String(), id) || !strings.Contains(stdout.String(), string(wantStatus)) || !strings.Contains(stdout.String(), wantProcess) {
 		t.Fatalf("CLI status exit=%d output=%q error=%q", code, stdout.String(), stderr.String())
+	}
+	if wantCause != "" {
+		if !strings.Contains(stdout.String(), wantCause) {
+			t.Fatalf("status omitted the failure cause %q: %s", wantCause, stdout.String())
+		}
+		stdout.Reset()
+		stderr.Reset()
+		inspectArgs := []string{"operation", "inspect", id, "--endpoint", endpoint, "--ca-cert", certPath}
+		if code := cli.ExecuteContext(ctx, inspectArgs, &stdout, &stderr); code != cli.ExitOK || !strings.Contains(stdout.String(), wantCause) {
+			t.Fatalf("operation inspection exit=%d output=%q error=%q", code, stdout.String(), stderr.String())
+		}
 	}
 	if preflight != "" {
 		return
