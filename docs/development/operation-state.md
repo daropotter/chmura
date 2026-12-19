@@ -111,8 +111,11 @@ Bearer token. The administrator has installation-wide access.
 belongs to operation progress and increases on each recorded transition. The
 response carries `Cache-Control: no-store`. The lookup reads current progress
 of any atomically accepted deploy, including after a later deploy advances the
-project's desired revision. Only these deploy receipts are public. Intent,
-terminal result data, and internal operations remain private.
+project's desired revision. A verified failed deploy also includes `failure-cause`
+when recorded by deploy preflight or startup completion. Known causes are
+`image-digest-required`, `unsupported-plan`, `startup-timeout`, and
+`runtime-exit`. Intent, raw terminal results, and internal operations remain
+private.
 
 Missing or invalid credentials return `401` with a Bearer challenge. Unknown
 IDs and internal operations return `404` after authentication.

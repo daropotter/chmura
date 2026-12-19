@@ -25,7 +25,7 @@ func (s *Store) Update(ctx context.Context, request state.OperationUpdate) (stat
 
 type operationUpdate struct {
 	state.OperationUpdate
-	start    *state.DeployStart
+	pending  *pendingDeployUpdate
 	complete *state.DeployCompletion
 }
 
@@ -64,15 +64,13 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 	key := sha256.Sum256([]byte(request.IdempotencyKey))
 	keyHash := hex.EncodeToString(key[:])
 	current := true
-	if start := request.start; start != nil {
-		current, err = acceptedDeploySelectionCurrent(ctx, tx, start.SpaceID, state.RevisionSelection{
-			ProjectID: op.Scope, OperationID: op.ID, RevisionID: start.RevisionID, Version: start.RevisionVersion,
-		})
+	if pending := request.pending; pending != nil {
+		current, err = acceptedDeploySelectionCurrent(ctx, tx, pending.spaceID, pending.selection)
 		if err != nil {
 			return state.Operation{}, false, err
 		}
-		// Keep start receipts distinct from ordinary progress updates.
-		keyHash = deployStartKeyPrefix + keyHash
+		current = current && op.Status == state.OperationPending
+		keyHash = pending.keyPrefix + keyHash
 	}
 	if complete := request.complete; complete != nil {
 		selection := complete.Selection
@@ -110,7 +108,7 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 		if err := acknowledgeDeployProcess(ctx, tx, *request.complete, false); err != nil {
 			return state.Operation{}, false, err
 		}
-	} else if request.start == nil && op.Kind == "deploy" && (request.Status == state.OperationRunning || request.Status == state.OperationSucceeded) {
+	} else if request.pending == nil && op.Kind == "deploy" && (request.Status == state.OperationRunning || request.Status == state.OperationSucceeded) {
 		accepted, err := isAcceptedDeploy(ctx, tx, op.Scope, op.ID)
 		if err != nil {
 			return state.Operation{}, false, err

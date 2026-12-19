@@ -79,6 +79,11 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 		return err
 	}
 	process := deploy.Process
+	if cause := deploy.Operation.FailureCause; cause != "" && (process == nil || process.TerminalCause != cause) {
+		if _, err := fmt.Fprintf(out, "Failure cause: %q\n", cause); err != nil {
+			return err
+		}
+	}
 	if process == nil {
 		_, err := fmt.Fprintln(out, "Process: unobserved")
 		return err

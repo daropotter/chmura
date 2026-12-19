@@ -13,10 +13,15 @@ import (
 
 const deployWorkerStartKey = "deploy-worker-start-v1"
 
+// ErrDeployImageDigestRequired identifies a declared image a configured
+// placement provider cannot use without a digest.
+var ErrDeployImageDigestRequired = errors.New("deployment requires an image declared by digest")
+
 type DeployWorkerStore interface {
 	k3s.DeployOwnerStore
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
+	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
 }
 
 // DeployWorker dispatches current single-slot deploys. The caller authorizes
@@ -108,6 +113,9 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 			return err
 		}
 		instance, err := w.Place(ctx, prepared)
+		if errors.Is(err, ErrDeployImageDigestRequired) {
+			return w.failPreflight(ctx, item, state.DeployImageDigestRequired)
+		}
 		if err != nil {
 			return err
 		}
@@ -119,5 +127,16 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		return err
 	}
 	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, w.Store, request)
+	if item.GenerationID == "" && errors.Is(err, k3s.ErrUnsupportedPlan) {
+		return w.failPreflight(ctx, item, state.DeployUnsupportedPlan)
+	}
+	return err
+}
+
+func (w DeployWorker) failPreflight(ctx context.Context, item state.DeployWork, cause state.DeployPreflightCause) error {
+	_, _, err := w.Store.FailPendingDeploy(ctx, state.DeployPreflightFailure{
+		SpaceID: item.Project.SpaceID, Selection: item.Selection, OperationVersion: item.StartVersion,
+		IdempotencyKey: "deploy-preflight-failure-v1", Cause: cause,
+	})
 	return err
 }

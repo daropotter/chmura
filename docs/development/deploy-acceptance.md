@@ -248,6 +248,11 @@ watching Pods in the existing namespace. The server must be able to reach the
 Pod address for the manifest's HTTP or TCP readiness check. Use a prebuilt
 image declared by digest in `chmura.yaml`.
 
+The worker records `failed` before starting an accepted deployment if the
+configured placement requires a digest that the declaration lacks or the
+executor rejects its readiness plan. SQLite checks the current desired
+revision and pending operation version when writing this result.
+
 The worker receives only operations for the configured space and project. The
 server waits for worker shutdown before closing SQLite. An installation started
 without `--deploy-config` provides the stateful acceptance and inspection API.
@@ -262,7 +267,8 @@ usual TLS options.
 The response pairs the current accepted desired revision with its operation
 progress and any retained process observations in one SQLite snapshot. An
 existing project without a current accepted deploy returns an empty deployment.
-A foreign or missing project returns `404`. First readiness and any terminal
+A foreign or missing project returns `404`. The CLI reports a verified failure
+cause when the deploy operation recorded one. First readiness and any terminal
 cause describe recorded process history. Live traffic readiness has its own
 publication contract.
 

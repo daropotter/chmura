@@ -35,15 +35,18 @@ func TestCommandRunsConfiguredSingleProjectDeploys(t *testing.T) {
 	for _, step := range []struct {
 		name        string
 		exitStartup bool
+		preflight   string
 	}{
 		{name: "ready"},
 		{name: "startup exit", exitStartup: true},
+		{name: "image needs digest", preflight: "image-digest-required"},
+		{name: "unsupported readiness", preflight: "unsupported-plan"},
 	} {
-		t.Run(step.name, func(t *testing.T) { exerciseConfiguredDeploy(t, step.exitStartup) })
+		t.Run(step.name, func(t *testing.T) { exerciseConfiguredDeploy(t, step.exitStartup, step.preflight) })
 	}
 }
 
-func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
+func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -82,6 +85,9 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
 	defer app.Close()
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	image := "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
+	if preflight == "image-digest-required" {
+		image = "ghcr.io/acme/web:v1"
+	}
 	register := func(name string) state.Project {
 		t.Helper()
 		project, _, err := store.CreateProject(ctx, state.CreateProjectRequest{Name: name, SpaceID: space.ID, IdempotencyKey: name})
@@ -91,7 +97,11 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
 		return project
 	}
 	manifest := func(name string) []byte {
-		return fmt.Appendf(nil, "version: 1\nname: %s\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n", name, image, port)
+		content := fmt.Appendf(nil, "version: 1\nname: %s\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n", name, image, port)
+		if preflight != "unsupported-plan" {
+			content = append(content, "    health:\n      check:\n        http: {port: web, path: /ready}\n"...)
+		}
+		return content
 	}
 	project, otherProject := register("shop"), register("other")
 	manifestPath := filepath.Join(dir, "chmura.yaml")
@@ -111,6 +121,11 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
 	var oversizedLogs atomic.Bool
 	const logOutput = "app started\n  request complete\n"
 	runtime := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if preflight != "" {
+			t.Error("invalid deploy reached Kubernetes")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/shop-runtime/pods") {
 			t.Errorf("unexpected runtime path: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -212,19 +227,31 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
 	defer stop()
 	var stdout, stderr bytes.Buffer
 	wantExit, wantStatus, wantProcess := cli.ExitOK, state.OperationSucceeded, "First readiness recorded: yes"
+	wantCause := preflight
+	wantCreates, wantProbe := int32(1), true
 	if exitStartup {
 		wantExit, wantStatus, wantProcess = cli.ExitError, state.OperationFailed, "runtime-exit"
+		wantCause = "runtime-exit"
+		wantProbe = false
+	}
+	if preflight != "" {
+		wantExit, wantStatus, wantProcess = cli.ExitError, state.OperationFailed, "unobserved"
+		wantCreates, wantProbe = 0, false
 	}
 	targetArgs := []string{space.ID + "/" + project.ID, "--endpoint", endpoint, "--ca-cert", certPath}
 	deployArgs := append(append([]string{"deploy"}, targetArgs...), "--file", manifestPath)
 	if code := cli.ExecuteContext(ctx, deployArgs, &stdout, &stderr); code != wantExit || !strings.Contains(stderr.String(), string(wantStatus)) {
 		t.Fatalf("foreground deploy exited %d, want %d with %q; diagnostic=%q", code, wantExit, wantStatus, stderr.String())
 	}
+	if wantCause != "" && !strings.Contains(stderr.String(), wantCause) {
+		t.Fatalf("foreground deploy omitted the failure cause %q: %s", wantCause, stderr.String())
+	}
 	id := strings.TrimSpace(stdout.String())
-	if op, err := store.Get(ctx, project.ID, id); err != nil || op.Status != wantStatus {
+	if op, err := store.Get(ctx, project.ID, id); err != nil || op.Status != wantStatus ||
+		(preflight != "" && (op.Version != 2 || !bytes.Contains(op.Result, []byte(preflight)))) {
 		t.Fatalf("deploy receipt %q progress=%s want=%q error=%v", id, op.Status, wantStatus, err)
 	}
-	if op, err := store.Get(ctx, otherProject.ID, other.Operation.ID); err != nil || op.Status != state.OperationPending || creates.Load() != 1 || (probes.Load() == 0) != exitStartup {
+	if op, err := store.Get(ctx, otherProject.ID, other.Operation.ID); err != nil || op.Status != state.OperationPending || creates.Load() != wantCreates || (probes.Load() > 0) != wantProbe {
 		t.Fatalf("unexpected scope or readiness: other=%s creates=%d probes=%d error=%v", op.Status, creates.Load(), probes.Load(), err)
 	}
 	stdout.Reset()
@@ -232,6 +259,20 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool) {
 	if code := cli.ExecuteContext(ctx, append([]string{"status"}, targetArgs...), &stdout, &stderr); code != cli.ExitOK ||
 		!strings.Contains(stdout.String(), id) || !strings.Contains(stdout.String(), string(wantStatus)) || !strings.Contains(stdout.String(), wantProcess) {
 		t.Fatalf("CLI status exit=%d output=%q error=%q", code, stdout.String(), stderr.String())
+	}
+	if wantCause != "" {
+		if !strings.Contains(stdout.String(), wantCause) {
+			t.Fatalf("status omitted the failure cause %q: %s", wantCause, stdout.String())
+		}
+		stdout.Reset()
+		stderr.Reset()
+		inspectArgs := []string{"operation", "inspect", id, "--endpoint", endpoint, "--ca-cert", certPath}
+		if code := cli.ExecuteContext(ctx, inspectArgs, &stdout, &stderr); code != cli.ExitOK || !strings.Contains(stdout.String(), wantCause) {
+			t.Fatalf("operation inspection exit=%d output=%q error=%q", code, stdout.String(), stderr.String())
+		}
+	}
+	if preflight != "" {
+		return
 	}
 	stdout.Reset()
 	stderr.Reset()

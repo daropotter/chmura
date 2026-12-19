@@ -43,5 +43,6 @@ func readAuthorizedOperation(w http.ResponseWriter, r *http.Request, store admin
 func operationSnapshot(progress state.OperationProgress) api.OperationSnapshot {
 	return api.OperationSnapshot{
 		OperationID: progress.ID, Kind: progress.Kind, Status: string(progress.Status), Version: progress.Version,
+		FailureCause: progress.FailureCause,
 	}
 }

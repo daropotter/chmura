@@ -17,6 +17,7 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
 	"github.com/daropotter/chmura/internal/supervision"
+	"github.com/distribution/reference"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
@@ -100,6 +101,13 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 			return k3s.Supervisor{Resolver: resolver}, nil
 		},
 		Place: func(_ context.Context, prepared server.PreparedDeploy) (k3s.InstanceRequest, error) {
+			image, err := reference.ParseNormalizedNamed(prepared.Plan.Image)
+			if err != nil {
+				return k3s.InstanceRequest{}, err
+			}
+			if _, pinned := image.(reference.Canonical); !pinned {
+				return k3s.InstanceRequest{}, server.ErrDeployImageDigestRequired
+			}
 			return k3s.InstanceRequest{ResolvedImage: prepared.Plan.Image, Namespace: config.Namespace,
 				NodeName: config.Node, CPUMilli: config.CPUMilli, MemoryBytes: config.MemoryBytes}, nil
 		},

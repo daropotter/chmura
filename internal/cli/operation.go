@@ -71,9 +71,16 @@ func inspectOperation(cmd *cobra.Command, client *apiclient.Client, id, token st
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Operation: %s\nKind: %q\nStatus: %q\nVersion: %d\n",
-		snapshot.OperationID, snapshot.Kind, snapshot.Status, snapshot.Version)
-	return err
+	out := cmd.OutOrStdout()
+	if _, err := fmt.Fprintf(out, "Operation: %s\nKind: %q\nStatus: %q\nVersion: %d\n",
+		snapshot.OperationID, snapshot.Kind, snapshot.Status, snapshot.Version); err != nil {
+		return err
+	}
+	if snapshot.FailureCause != "" {
+		_, err := fmt.Fprintf(out, "Failure cause: %q\n", snapshot.FailureCause)
+		return err
+	}
+	return nil
 }
 
 func watchOperation(cmd *cobra.Command, client *apiclient.Client, id, token string) error {
@@ -99,6 +106,9 @@ func followOperation(ctx context.Context, out io.Writer, client *apiclient.Clien
 		return fmt.Errorf("watch operation %s: %w", id, err)
 	}
 	if terminal.Status != "succeeded" {
+		if terminal.FailureCause != "" {
+			return fmt.Errorf("operation %s ended with status %q: %q", id, terminal.Status, terminal.FailureCause)
+		}
 		return fmt.Errorf("operation %s ended with status %q", id, terminal.Status)
 	}
 	return nil
