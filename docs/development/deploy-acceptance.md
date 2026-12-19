@@ -287,3 +287,24 @@ still available. The kubeconfig must allow reading Pods and their logs.
 
 The default tail is 100 lines and each response is bounded to 1 MiB. Request
 fewer lines if a snapshot exceeds the limit.
+
+## Run the k3s acceptance test
+
+`TestDeployOnK3s` runs `deploy`, `status`, and `logs` through the HTTPS server
+against a disposable k3s cluster. It deploys a digest-pinned nginx image,
+checks that Chmura records first HTTP readiness, and reads the successful
+request from application logs. The test uses a temporary SQLite database
+and requests deletion of its generated namespace on completion.
+
+Run from an environment that can reach both the k3s API and Pod addresses.
+The kubeconfig's current context needs permission to create and delete
+namespaces and to create, read, and watch Pods and read their logs. The node
+must be able to pull the image from Docker Hub.
+
+```bash
+CHMURA_TEST_K3S_KUBECONFIG=/path/to/disposable-k3s.yaml \
+CHMURA_TEST_K3S_NODE=node-a \
+  go test ./internal/servercmd -run '^TestDeployOnK3s$' -v -count=1 -timeout=3m
+```
+
+The standard test suite skips this test when both variables are unset.
