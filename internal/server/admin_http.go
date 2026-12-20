@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -38,6 +40,37 @@ func authorizeAdmin(w http.ResponseWriter, r *http.Request, store adminAuthentic
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeAPIError(w, http.StatusUnauthorized, "valid administrator bearer token required")
 	return false
+}
+
+// jsonMutationKey validates the headers shared by authenticated JSON writes.
+func jsonMutationKey(w http.ResponseWriter, r *http.Request) (string, bool) {
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
+		writeAPIError(w, http.StatusBadRequest, "one Idempotency-Key header is required")
+		return "", false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return "", false
+	}
+	return keys[0], true
+}
+
+func decodeJSONRequest(w http.ResponseWriter, r *http.Request, maxBytes int64, request any) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(request); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return errors.New("additional JSON value")
+		}
+		return err
+	}
+	return nil
 }
 
 func writeAPIError(w http.ResponseWriter, status int, message string) {

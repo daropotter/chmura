@@ -32,9 +32,18 @@ records and rolls back the chain on failure. Opening the database never creates
 a default cluster. The registry currently has no rename or delete method; those
 future changes must preserve creation receipts and stable identity.
 
-The [space registry](space-state.md) now uses existing cluster IDs and prevents
-orphan bindings. This is an internal persistence contract. Cluster API/CLI
-commands, projects, engine configuration and enrollment remain separate
-increments. Tests use temporary databases, independent handles and frozen
+The [space registry](space-state.md) uses existing cluster IDs and prevents
+orphan bindings. Tests use temporary databases, independent handles and frozen
 migration fixtures, including terminal history preservation and migration-chain
 rollback.
+
+## HTTPS cluster registration
+
+With `serve --state`, `POST /v1/clusters` accepts a JSON object with `name`.
+Send the bootstrap administrator's Bearer token and one `Idempotency-Key`
+header. The JSON body limit is 4 KiB. A successful registration or exact replay
+returns `201 Created` with `cluster-id` and `name`. A name or key conflict
+returns `409 Conflict`.
+
+[`chmura cluster create`](../cli.md#register-an-empty-cluster) uses this route
+and prints the returned cluster ID.
