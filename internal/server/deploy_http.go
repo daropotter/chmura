@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"math"
-	"mime"
 	"net/http"
 	"strings"
 
@@ -48,18 +45,12 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 		if !authorizeAdmin(w, r, store, "deploy") {
 			return
 		}
-		keys := r.Header.Values("Idempotency-Key")
-		if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
-			writeAPIError(w, http.StatusBadRequest, "one Idempotency-Key header is required")
+		key, ok := jsonMutationKey(w, r)
+		if !ok {
 			return
 		}
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mediaType != "application/json" {
-			writeAPIError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
-			return
-		}
-		request, err := decodeDeployRequest(w, r)
-		if err != nil {
+		var request api.DeployRequest
+		if err := decodeJSONRequest(w, r, api.MaxDeployRequestBytes, &request); err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
 				writeAPIError(w, http.StatusRequestEntityTooLarge, "deploy request is too large")
@@ -73,7 +64,7 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 			return
 		}
 		accepted, _, err := SubmitDeploy(r.Context(), store, DeploySubmission{
-			SpaceID: r.PathValue("space"), ProjectID: r.PathValue("project"), IdempotencyKey: keys[0],
+			SpaceID: r.PathValue("space"), ProjectID: r.PathValue("project"), IdempotencyKey: key,
 			ExpectedVersion: *request.BaseVersion, ExpectedRevisionID: request.BaseRevisionID, Manifest: []byte(request.Manifest),
 		})
 		switch {
@@ -89,23 +80,6 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 			writeAPIJSON(w, http.StatusAccepted, api.DeployAccepted{OperationID: accepted.Operation.ID, Status: string(accepted.Operation.Status)})
 		}
 	})
-}
-
-func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (api.DeployRequest, error) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, api.MaxDeployRequestBytes))
-	decoder.DisallowUnknownFields()
-	var request api.DeployRequest
-	if err := decoder.Decode(&request); err != nil {
-		return api.DeployRequest{}, err
-	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			err = errors.New("additional JSON value")
-		}
-		return api.DeployRequest{}, err
-	}
-	return request, nil
 }
 
 func validDeployRequest(request api.DeployRequest) bool {

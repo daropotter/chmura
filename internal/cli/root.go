@@ -52,6 +52,7 @@ orchestrator underneath.`,
 	root.AddCommand(newDoctorCmd())
 	root.AddCommand(newInitCmd())
 	root.AddCommand(newRemoteCmd())
+	root.AddCommand(newClusterCmd())
 	root.AddCommand(newDeployCmd())
 	root.AddCommand(newStatusCmd())
 	root.AddCommand(newLogsCmd())

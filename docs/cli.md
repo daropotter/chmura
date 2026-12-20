@@ -308,6 +308,24 @@ Precedence, low to high:
 `chmura.dev.yaml` is **not** in this list — it has its own schema, read only by
 [`chmura-dev`](local-dev.md), and cannot change desired state.
 
+## Register an empty cluster
+
+Use the bootstrap administrator token in `CHMURA_TOKEN` and an explicit HTTPS
+endpoint to register a named cluster.
+
+```bash
+chmura cluster create home --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --idempotency-key register-home
+```
+
+The command writes the stable cluster ID to stdout. A cluster name is a single
+address segment without whitespace or address separators. Use `--ca-cert` when
+the installation needs additional certificate trust.
+
+Each invocation generates a fresh request key unless you pass
+`--idempotency-key`. To recover after a lost response, repeat the same name and
+key. Another key for the same name or another name for the same key exits `3`.
+
 ## Submit a deploy directly
 
 The current CLI can submit a manifest to an existing project using its stable
