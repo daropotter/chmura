@@ -290,11 +290,13 @@ fewer lines if a snapshot exceeds the limit.
 
 ## Run the k3s acceptance test
 
-`TestDeployOnK3s` runs `deploy`, `status`, and `logs` through the HTTPS server
-against a disposable k3s cluster. It deploys a digest-pinned nginx image,
-checks that Chmura records first HTTP readiness, and reads the successful
-request from application logs. The test uses a temporary SQLite database
-and requests deletion of its generated namespace on completion.
+`TestDeployOnK3s` starts with a fresh state database, bootstraps the
+administrator, and registers the cluster, space, and project through the CLI
+over HTTPS. It restarts the server with the deployment worker configured for
+that project. Against a disposable k3s cluster, it deploys a digest-pinned nginx
+image, checks recorded HTTP readiness with `status`, and reads the successful
+request with `logs`. The test requests deletion of its generated namespace on
+completion.
 
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
