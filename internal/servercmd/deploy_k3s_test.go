@@ -12,7 +12,6 @@ import (
 
 	"github.com/daropotter/chmura/internal/cli"
 	"github.com/daropotter/chmura/internal/state"
-	"github.com/daropotter/chmura/internal/state/sqlite"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -62,32 +61,38 @@ func TestDeployOnK3s(t *testing.T) {
 
 	dir := t.TempDir()
 	path, tokenPath := filepath.Join(dir, "state.db"), filepath.Join(dir, "credential")
-	t.Setenv("CHMURA_TOKEN", string(writeBootstrapFixture(t, tokenPath)))
+	token := writeBootstrapFixture(t, tokenPath)
+	t.Setenv("CHMURA_TOKEN", string(token))
 	if code := Execute(ctx, initArgs(path, tokenPath), &bytes.Buffer{}, &bytes.Buffer{}); code != cli.ExitOK {
 		t.Fatalf("bootstrap exited %d", code)
 	}
-	store, err := sqlite.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Error(err)
+	cert, key, _ := commandTLSFixture(t)
+	run := func(t *testing.T, endpoint string, args ...string) string {
+		t.Helper()
+		args = append(args, "--endpoint", endpoint, "--ca-cert", cert)
+		var stdout, stderr bytes.Buffer
+		code := cli.ExecuteContext(ctx, args, &stdout, &stderr)
+		if bytes.Contains(stdout.Bytes(), token) || bytes.Contains(stderr.Bytes(), token) {
+			t.Fatal("CLI exposed a credential")
 		}
-	})
-	cluster, _, err := store.CreateCluster(ctx, state.CreateClusterRequest{Name: "test", IdempotencyKey: "cluster"})
-	if err != nil {
-		t.Fatal(err)
+		if code != cli.ExitOK {
+			t.Fatalf("%s exited %d: %s", args[0], code, stderr.String())
+		}
+		return stdout.String()
 	}
-	space, _, err := store.CreateSpace(ctx, state.CreateSpaceRequest{Name: "test", ClusterID: cluster.ID, IdempotencyKey: "space"})
-	if err != nil {
-		t.Fatal(err)
+	var spaceID, projectID string
+	if !t.Run("register resources over HTTPS", func(t *testing.T) {
+		endpoint, _ := runDeployServer(t, stateServeArgs(cert, key, path))
+		clusterID := strings.TrimSpace(run(t, endpoint, "cluster", "create", "home"))
+		spaceID = strings.TrimSpace(run(t, endpoint, "space", "create", "staging", "--cluster", "home"))
+		projectID = strings.TrimSpace(run(t, endpoint, "project", "create", spaceID+"/smoke"))
+		if clusterID == "" || spaceID == "" || projectID == "" {
+			t.Fatal("registration omitted a resource ID")
+		}
+	}) {
+		return
 	}
-	project, _, err := store.CreateProject(ctx, state.CreateProjectRequest{Name: "smoke", SpaceID: space.ID, IdempotencyKey: "project"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := json.Marshal(deployConfig{SpaceID: space.ID, ProjectID: project.ID, Kubeconfig: kubeconfig,
+	config, err := json.Marshal(deployConfig{SpaceID: spaceID, ProjectID: projectID, Kubeconfig: kubeconfig,
 		Namespace: namespace.Name, Node: node, CPUMilli: 100, MemoryBytes: 64 << 20})
 	if err != nil {
 		t.Fatal(err)
@@ -112,28 +117,18 @@ applications:
 	if err := os.WriteFile(manifestPath, []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cert, key, _ := commandTLSFixture(t)
 	endpoint, _ := runDeployServer(t, append(stateServeArgs(cert, key, path), "--deploy-config", configPath))
-	target := space.ID + "/" + project.ID
-	run := func(command string, flags ...string) string {
-		t.Helper()
-		args := append([]string{command, target, "--endpoint", endpoint, "--ca-cert", cert}, flags...)
-		var stdout, stderr bytes.Buffer
-		if code := cli.ExecuteContext(ctx, args, &stdout, &stderr); code != cli.ExitOK {
-			t.Fatalf("%s exited %d: %s", command, code, stderr.String())
-		}
-		return stdout.String()
-	}
-	id := strings.TrimSpace(run("deploy", "--file", manifestPath))
+	target := spaceID + "/" + projectID
+	id := strings.TrimSpace(run(t, endpoint, "deploy", target, "--file", manifestPath))
 	if id == "" {
 		t.Fatal("deploy returned no operation ID")
 	}
-	status := run("status")
+	status := run(t, endpoint, "status", target)
 	if !strings.Contains(status, id) || !strings.Contains(status, string(state.OperationSucceeded)) ||
 		!strings.Contains(status, "First readiness recorded: yes") {
 		t.Fatalf("status omitted the successful ready deploy: %s", status)
 	}
-	if logs := run("logs"); !strings.Contains(logs, `"GET / HTTP/1.1" 200`) {
+	if logs := run(t, endpoint, "logs", target); !strings.Contains(logs, `"GET / HTTP/1.1" 200`) {
 		t.Fatal("logs omitted the successful HTTP readiness request")
 	}
 }
