@@ -341,6 +341,20 @@ installation. A missing cluster is an error. Reuse the same name, cluster, and
 `--idempotency-key` to recover after a lost response. A name or key conflict
 exits `3`.
 
+## Register a project in an existing space
+
+Use the bootstrap administrator token in `CHMURA_TOKEN` and the stable space ID
+printed by `chmura space create`.
+
+```bash
+chmura project create sp_123/shop --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --idempotency-key register-shop
+```
+
+The command writes the stable project ID to stdout. Project names and request
+keys are scoped to the space. Repeat the same space, name, and key to recover the
+ID after a lost response. A name or key conflict in the space exits `3`.
+
 ## Submit a deploy directly
 
 The current CLI can submit a manifest to an existing project using its stable

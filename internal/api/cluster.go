@@ -1,6 +1,6 @@
 package api
 
-// MaxRegistrationRequestBytes bounds the JSON body for cluster and space creation.
+// MaxRegistrationRequestBytes bounds the JSON body for named resource registration.
 const MaxRegistrationRequestBytes = 4 << 10
 
 // CreateClusterRequest registers an explicitly named, empty cluster.
