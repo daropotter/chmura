@@ -14,7 +14,7 @@ func (c *Client) CreateSpace(ctx context.Context, token, idempotencyKey string, 
 		return api.Space{}, errors.New("valid space and cluster names are required")
 	}
 	var space api.Space
-	if err := c.register(ctx, "spaces", "space creation", token, idempotencyKey, request, &space); err != nil {
+	if err := c.register(ctx, "space creation", token, idempotencyKey, request, &space, "spaces"); err != nil {
 		return api.Space{}, err
 	}
 	if !api.ValidAddressName(space.ID) || !api.ValidAddressName(space.ClusterID) || space.Name != request.Name {

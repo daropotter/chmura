@@ -21,14 +21,18 @@ func newRegistrationCmd(resource, short string, register func(context.Context, *
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: short,
-		Args:  usageArgs(cobra.ExactArgs(1)),
+		Args: usageArgs(func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+				return err
+			}
+			if !api.ValidAddressName(args[0]) {
+				return fmt.Errorf("%s create requires a single name without whitespace or address separators", resource)
+			}
+			return nil
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if endpoint == "" {
 				return &usageError{fmt.Errorf("%s create requires --endpoint", resource)}
-			}
-			name := args[0]
-			if !api.ValidAddressName(name) {
-				return &usageError{fmt.Errorf("%s create requires a single name without whitespace or address separators", resource)}
 			}
 			idempotencyKey := key
 			if !cmd.Flags().Changed("idempotency-key") {
@@ -56,7 +60,7 @@ func newRegistrationCmd(resource, short string, register func(context.Context, *
 			if _, err := client.Info(ctx); err != nil {
 				return err
 			}
-			id, err := register(ctx, client, name, token, idempotencyKey)
+			id, err := register(ctx, client, args[0], token, idempotencyKey)
 			if errors.Is(err, apiclient.ErrRegistrationRequestTooLarge) {
 				return &usageError{err}
 			}

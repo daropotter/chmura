@@ -54,6 +54,7 @@ orchestrator underneath.`,
 	root.AddCommand(newRemoteCmd())
 	root.AddCommand(newClusterCmd())
 	root.AddCommand(newSpaceCmd())
+	root.AddCommand(newProjectCmd())
 	root.AddCommand(newDeployCmd())
 	root.AddCommand(newStatusCmd())
 	root.AddCommand(newLogsCmd())

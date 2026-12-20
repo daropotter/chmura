@@ -14,7 +14,7 @@ func (c *Client) CreateCluster(ctx context.Context, name, token, idempotencyKey 
 		return api.Cluster{}, errors.New("a valid cluster name is required")
 	}
 	var cluster api.Cluster
-	if err := c.register(ctx, "clusters", "cluster creation", token, idempotencyKey, api.CreateClusterRequest{Name: name}, &cluster); err != nil {
+	if err := c.register(ctx, "cluster creation", token, idempotencyKey, api.CreateClusterRequest{Name: name}, &cluster, "clusters"); err != nil {
 		return api.Cluster{}, err
 	}
 	if !api.ValidAddressName(cluster.ID) || cluster.Name != name {

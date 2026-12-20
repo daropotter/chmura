@@ -38,11 +38,24 @@ migration chain. Older cluster/space identities and creation receipts, plus
 operation history, are preserved; a failed migration rolls back the chain.
 Opening the database creates no default project.
 
-The [revision store](revision-state.md) now retains immutable manifest snapshots
-under an existing project. This is an internal persistence contract. Project
-API/CLI commands, active-revision/deploy admission and rename/delete remain
-separate increments.
-Future mutations must preserve stable identity and creation receipts. Tests use
-temporary databases, independent handles and frozen migration fixtures,
-including space-scoped reads/replay, same-name/key independence across spaces,
-concurrent creation, foreign-key enforcement and migration preservation/rollback.
+The [revision store](revision-state.md) retains immutable manifest snapshots
+under an existing project. Future mutations must preserve stable identity and
+creation receipts. Tests use temporary databases, independent handles and
+frozen migration fixtures, including space-scoped reads/replay, same-name/key
+independence across spaces, concurrent creation, foreign-key enforcement and
+migration preservation/rollback.
+
+## HTTPS project registration
+
+With `serve --state`, `POST /v1/spaces/{space}/projects` accepts a JSON object
+with `name`. Use the stable space ID in the path. Send the bootstrap
+administrator's Bearer token and one `Idempotency-Key` header. The JSON body
+limit is 4 KiB. An unknown space returns `404 Not Found`.
+
+A successful registration or exact replay returns `201 Created` with
+`project-id`, `name`, and `space-id`. A name or key conflict within the space
+returns `409 Conflict`. Registration creates the project identity. A deploy
+creates its first desired revision.
+
+[`chmura project create`](../cli.md#register-a-project-in-an-existing-space)
+uses this route and prints the returned project ID.
