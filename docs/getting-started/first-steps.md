@@ -5,6 +5,9 @@
     on this page describe the intended experience and are how we validate the
     model. They do not run today.
 
+For a procedure you can run from a source build, see
+[First deployment on k3s](first-k3s-deployment.md).
+
 The [Quickstart](quickstart.md) ran everything locally. This page deploys the
 same project to a **real installation** — the normal path to staging and
 production.

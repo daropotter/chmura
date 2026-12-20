@@ -46,6 +46,7 @@ nav:
       - Install: getting-started/install.md
       - Quickstart: getting-started/quickstart.md
       - First steps: getting-started/first-steps.md
+      - First deployment on k3s: getting-started/first-k3s-deployment.md
       - Examples: getting-started/examples.md
   - Concepts:
       - Domain model: concepts/domain-model.md
