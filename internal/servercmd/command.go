@@ -98,6 +98,7 @@ func newServeCmd() *cobra.Command {
 				}
 				defer func() { result = errors.Join(result, database.Close()) }()
 				server.RegisterClusterRoutes(handler, database)
+				server.RegisterSpaceRoutes(handler, database)
 				server.RegisterDeployRoutes(handler, database)
 				server.RegisterProjectStatusRoute(handler, database)
 				server.RegisterOperationRoute(handler, database)

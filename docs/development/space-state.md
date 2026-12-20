@@ -37,10 +37,23 @@ migration chain. Existing cluster identities/creation receipts and operation
 history are preserved; migration failure rolls back the chain. There is no
 default space. Space creation allocates no project or runtime resources.
 
-The [project registry](project-state.md) now uses existing space IDs and prevents
-orphan projects. This is an internal persistence contract. API/CLI commands,
-revision acceptance and deployment remain separate increments. Cluster migration,
-rename and delete are not implemented; future changes must preserve stable
-identity and creation receipts. Tests use temporary databases, independent
-handles and frozen migration fixtures, including cross-cluster name/key races,
-foreign-key enforcement, reopen/replay and failure rollback.
+The [project registry](project-state.md) uses existing space IDs and prevents
+orphan projects. Future cluster migration, rename and delete must preserve
+stable identity and creation receipts. Tests use temporary databases,
+independent handles and frozen migration fixtures, including cross-cluster
+name/key races, foreign-key enforcement, reopen/replay and failure rollback.
+
+## HTTPS space registration
+
+With `serve --state`, `POST /v1/spaces` accepts a JSON object with `name` and
+`cluster-name`. Send the bootstrap administrator's Bearer token and one
+`Idempotency-Key` header. The JSON body limit is 4 KiB. The server resolves the
+named cluster to its stable ID before writing a space. An unknown cluster
+returns `404 Not Found` and leaves the space registry unchanged.
+
+A successful registration or exact replay returns `201 Created` with
+`space-id`, `name`, and `cluster-id`. A name or key conflict returns
+`409 Conflict`.
+
+[`chmura space create`](../cli.md#create-a-space-in-an-existing-cluster) uses
+this route and prints the returned space ID.

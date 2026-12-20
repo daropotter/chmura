@@ -20,21 +20,12 @@ func RegisterClusterRoutes(mux *http.ServeMux, store adminClusterStore) {
 		if !authorizeAdmin(w, r, store, "cluster creation") {
 			return
 		}
-		key, ok := jsonMutationKey(w, r)
+		var request api.CreateClusterRequest
+		key, ok := readRegistrationRequest(w, r, "cluster", &request)
 		if !ok {
 			return
 		}
-		var request api.CreateClusterRequest
-		if err := decodeJSONRequest(w, r, api.MaxClusterRequestBytes, &request); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				writeAPIError(w, http.StatusRequestEntityTooLarge, "cluster request is too large")
-			} else {
-				writeAPIError(w, http.StatusBadRequest, "expected one JSON cluster request")
-			}
-			return
-		}
-		if !api.ValidClusterName(request.Name) {
+		if !api.ValidAddressName(request.Name) {
 			writeAPIError(w, http.StatusBadRequest, "cluster creation requires a single name without whitespace or address separators")
 			return
 		}

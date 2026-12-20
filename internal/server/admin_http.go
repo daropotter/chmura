@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/state"
 )
@@ -71,6 +72,23 @@ func decodeJSONRequest(w http.ResponseWriter, r *http.Request, maxBytes int64, r
 		return err
 	}
 	return nil
+}
+
+func readRegistrationRequest(w http.ResponseWriter, r *http.Request, resource string, request any) (string, bool) {
+	key, ok := jsonMutationKey(w, r)
+	if !ok {
+		return "", false
+	}
+	if err := decodeJSONRequest(w, r, api.MaxRegistrationRequestBytes, request); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeAPIError(w, http.StatusRequestEntityTooLarge, resource+" request is too large")
+		} else {
+			writeAPIError(w, http.StatusBadRequest, "expected one JSON "+resource+" request")
+		}
+		return "", false
+	}
+	return key, true
 }
 
 func writeAPIError(w http.ResponseWriter, status int, message string) {

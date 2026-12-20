@@ -326,6 +326,21 @@ Each invocation generates a fresh request key unless you pass
 `--idempotency-key`. To recover after a lost response, repeat the same name and
 key. Another key for the same name or another name for the same key exits `3`.
 
+## Create a space in an existing cluster
+
+Use the bootstrap administrator token in `CHMURA_TOKEN` and pass the name of
+an existing cluster in the installation.
+
+```bash
+chmura space create staging --cluster home --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --idempotency-key register-staging
+```
+
+The command writes the stable space ID to stdout. Space names are unique in the
+installation. A missing cluster is an error. Reuse the same name, cluster, and
+`--idempotency-key` to recover after a lost response. A name or key conflict
+exits `3`.
+
 ## Submit a deploy directly
 
 The current CLI can submit a manifest to an existing project using its stable
