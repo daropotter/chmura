@@ -65,3 +65,16 @@ This is a subset of the [product schema](../reference/manifest.md). Other fields
 rejected until their models and validation land in later increments. They are
 never silently ignored. Deployment targets and engine-specific fields have no
 place in the portable manifest.
+
+## Cluster declarations
+
+`manifest.ParseCluster` validates the runtime and location subset of
+[`cluster.yaml`](../reference/cluster.md). It requires `version: 1`,
+`runtime.engine: k3s`, and an explicit `locations` map. Use `locations: {}` to
+represent a cluster with no declared locations.
+
+Each location has a non-empty string name and an object value. `description`
+is an optional string. Declared names and description text are preserved, and
+an empty object represents a location without a description. Unknown fields,
+including `ingress`, `storage-pools`, and reported `nodes` data, produce
+validation errors in this subset.

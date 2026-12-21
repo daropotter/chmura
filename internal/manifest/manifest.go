@@ -1,5 +1,4 @@
-// Package manifest parses and validates portable project definitions.
-// The schema covers project identity, application sources, ports and health.
+// Package manifest parses and validates project and cluster declarations.
 package manifest
 
 import (
@@ -38,25 +37,32 @@ type Source struct {
 // are rejected rather than silently discarded. Parsing never reads source paths,
 // contacts a registry, or performs a build.
 func Parse(data []byte) (*Project, error) {
-	file, err := parser.ParseBytes(data, 0)
-	if err != nil {
-		return nil, fmt.Errorf("manifest YAML: %w", err)
-	}
-	if len(file.Docs) != 1 || file.Docs[0].Body == nil {
-		return nil, errors.New("manifest must contain exactly one project document")
-	}
 	var project Project
-	if err := yaml.NodeToValue(file.Docs[0].Body, &project,
-		yaml.DisallowUnknownField(),
-		yaml.CustomUnmarshaler[string](decodeString),
-		yaml.CustomUnmarshaler[int](decodeInteger),
-	); err != nil {
-		return nil, fmt.Errorf("manifest: %w", err)
+	if err := parseDocument(data, "project", &project); err != nil {
+		return nil, err
 	}
 	if err := project.validate(); err != nil {
 		return nil, err
 	}
 	return &project, nil
+}
+
+func parseDocument(data []byte, kind string, target any) error {
+	file, err := parser.ParseBytes(data, 0)
+	if err != nil {
+		return fmt.Errorf("manifest YAML: %w", err)
+	}
+	if len(file.Docs) != 1 || file.Docs[0].Body == nil {
+		return fmt.Errorf("manifest must contain exactly one %s document", kind)
+	}
+	if err := yaml.NodeToValue(file.Docs[0].Body, target,
+		yaml.DisallowUnknownField(),
+		yaml.CustomUnmarshaler[string](decodeString),
+		yaml.CustomUnmarshaler[int](decodeInteger),
+	); err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	return nil
 }
 
 func (p Project) validate() error {
