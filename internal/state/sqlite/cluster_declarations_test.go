@@ -131,7 +131,7 @@ func TestClusterDeclarationUpgradesExistingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE cluster_declarations; PRAGMA user_version = 11;"); err != nil {
+	if _, err := db.Exec("DROP TABLE node_join_tokens; DROP TABLE cluster_declarations; PRAGMA user_version = 11;"); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)
