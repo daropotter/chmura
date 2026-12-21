@@ -39,7 +39,7 @@ type idleOperationStore struct {
 	progress state.OperationProgress
 }
 
-func (s idleOperationStore) GetDeployProgress(context.Context, string) (state.OperationProgress, error) {
+func (s idleOperationStore) GetPublicOperationProgress(context.Context, string) (state.OperationProgress, error) {
 	return s.progress, nil
 }
 

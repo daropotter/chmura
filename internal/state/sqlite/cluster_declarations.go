@@ -34,31 +34,60 @@ func (s *Store) CurrentClusterDeclaration(ctx context.Context, clusterID string)
 // WriteClusterDeclaration atomically selects a new revision for an existing
 // cluster. Exact retries recover the original revision even after supersession.
 func (s *Store) WriteClusterDeclaration(ctx context.Context, request state.WriteClusterDeclarationRequest) (state.ClusterDeclaration, bool, error) {
+	result, changed, err := s.updateClusterDeclaration(ctx, request, false)
+	return result.Declaration, changed, err
+}
+
+// AcceptClusterApply selects the new declaration and records a completed
+// operation in one transaction. Exact retries recover both original receipts.
+func (s *Store) AcceptClusterApply(ctx context.Context, request state.WriteClusterDeclarationRequest) (state.ClusterApplyAcceptance, bool, error) {
+	return s.updateClusterDeclaration(ctx, request, true)
+}
+
+func (s *Store) updateClusterDeclaration(ctx context.Context, request state.WriteClusterDeclarationRequest, withOperation bool) (state.ClusterApplyAcceptance, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return state.ClusterDeclaration{}, false, err
+		return state.ClusterApplyAcceptance{}, false, err
 	}
 	if strings.TrimSpace(request.ClusterID) == "" || strings.TrimSpace(request.IdempotencyKey) == "" || len(request.Manifest) == 0 ||
 		!validRevisionBase(request.ExpectedVersion, request.ExpectedRevisionID) {
-		return state.ClusterDeclaration{}, false, errors.New("cluster declaration requires a cluster, idempotency key, manifest and valid base")
+		return state.ClusterApplyAcceptance{}, false, errors.New("cluster declaration requires a cluster, idempotency key, manifest and valid base")
 	}
-	declaration, changed, err := s.writeClusterDeclaration(ctx, request)
+	result, changed, err := s.commitClusterDeclaration(ctx, request, withOperation)
 	if err != nil && ctx.Err() != nil {
-		return state.ClusterDeclaration{}, false, ctx.Err()
+		return state.ClusterApplyAcceptance{}, false, ctx.Err()
 	}
-	return declaration, changed, err
+	return result, changed, err
 }
 
-func (s *Store) writeClusterDeclaration(ctx context.Context, request state.WriteClusterDeclarationRequest) (state.ClusterDeclaration, bool, error) {
+func (s *Store) commitClusterDeclaration(ctx context.Context, request state.WriteClusterDeclarationRequest, withOperation bool) (state.ClusterApplyAcceptance, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return state.ClusterDeclaration{}, false, fmt.Errorf("begin cluster declaration update: %w", err)
+		return state.ClusterApplyAcceptance{}, false, fmt.Errorf("begin cluster declaration update: %w", err)
 	}
 	defer tx.Rollback()
+	key := sha256.Sum256([]byte(request.IdempotencyKey))
+	keyHash := hex.EncodeToString(key[:])
+	declaration, changed, err := writeClusterDeclaration(ctx, tx, request, keyHash)
+	if err != nil {
+		return state.ClusterApplyAcceptance{}, false, err
+	}
+	result := state.ClusterApplyAcceptance{Declaration: declaration}
+	if withOperation {
+		result.Operation, err = clusterApplyOperation(ctx, tx, declaration, keyHash, changed)
+		if err != nil {
+			return state.ClusterApplyAcceptance{}, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return state.ClusterApplyAcceptance{}, false, fmt.Errorf("commit cluster declaration: %w", err)
+	}
+	return result, changed, nil
+}
+
+func writeClusterDeclaration(ctx context.Context, tx *sql.Tx, request state.WriteClusterDeclarationRequest, keyHash string) (state.ClusterDeclaration, bool, error) {
 	if _, err := clusterResult(tx.QueryRowContext(ctx, `SELECT id, name FROM clusters WHERE id = ?`, request.ClusterID)); err != nil {
 		return state.ClusterDeclaration{}, false, err
 	}
-	key := sha256.Sum256([]byte(request.IdempotencyKey))
-	keyHash := hex.EncodeToString(key[:])
 	previous, err := scanClusterDeclaration(tx.QueryRowContext(ctx, `SELECT `+clusterDeclarationColumns+` FROM cluster_declarations
 		WHERE cluster_id = ? AND key_hash = ?`, request.ClusterID, keyHash))
 	if err == nil {
@@ -84,9 +113,6 @@ func (s *Store) writeClusterDeclaration(ctx context.Context, request state.Write
 		request.ExpectedRevisionID, keyHash, request.Manifest))
 	if err != nil {
 		return state.ClusterDeclaration{}, false, fmt.Errorf("write cluster declaration: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return state.ClusterDeclaration{}, false, fmt.Errorf("commit cluster declaration: %w", err)
 	}
 	return declaration, true, nil
 }

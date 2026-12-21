@@ -11,7 +11,7 @@ import (
 
 type adminOperationStore interface {
 	adminAuthenticator
-	GetDeployProgress(context.Context, string) (state.OperationProgress, error)
+	GetPublicOperationProgress(context.Context, string) (state.OperationProgress, error)
 }
 
 // RegisterOperationRoute adds the installation administrator's operation lookup.
@@ -28,7 +28,7 @@ func readAuthorizedOperation(w http.ResponseWriter, r *http.Request, store admin
 	if !authorizeAdmin(w, r, store, "operation lookup") {
 		return state.OperationProgress{}, false
 	}
-	progress, err := store.GetDeployProgress(r.Context(), r.PathValue("operation"))
+	progress, err := store.GetPublicOperationProgress(r.Context(), r.PathValue("operation"))
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "operation not found")

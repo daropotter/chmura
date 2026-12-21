@@ -68,3 +68,23 @@ Schema version 12 adds the initially empty declaration history. The stored
 revision provides the declared locations for later enrollment checks. An
 accepted revision records desired configuration, independent of any runtime
 operation.
+
+## HTTPS cluster apply
+
+With `serve --state`, send the bootstrap administrator's Bearer token to
+`GET /v1/clusters/{cluster}/apply-base`. Use the stable cluster ID in the path.
+The response contains `base-version` and `base-revision-id`. An existing
+cluster with an empty history returns version zero and an empty revision ID.
+
+`POST /v1/clusters/{cluster}/declarations` takes those base fields and a
+`manifest` string containing the cluster YAML. Send one `Idempotency-Key`
+header. The JSON body limit is 1 MiB. The server validates the manifest before
+writing. A missing cluster returns `404`, and stale bases or conflicting
+idempotency keys return `409`.
+
+An accepted request returns `202 Accepted` with `operation-id`, `status`,
+`revision-id`, and `revision-version`. The `cluster-apply` operation is recorded
+as `succeeded` with the selected revision in the same transaction. Success
+records the desired declaration. Requests with the same base, manifest bytes,
+and key recover both original IDs. Inspect or watch the recorded operation
+through the [operation endpoints](operation-state.md#https-operation-snapshot).

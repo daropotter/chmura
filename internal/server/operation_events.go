@@ -17,7 +17,7 @@ const (
 	operationWriteTimeout = 2 * time.Second
 )
 
-// RegisterOperationEventsRoute streams recorded deploy progress. Canceling
+// RegisterOperationEventsRoute streams recorded operation progress. Canceling
 // serverContext closes watches so ordinary HTTP requests can drain on shutdown.
 func RegisterOperationEventsRoute(serverContext context.Context, mux *http.ServeMux, store adminOperationStore) {
 	mux.HandleFunc("GET /v1/operations/{operation}/events", func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +67,7 @@ func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOper
 			return
 		case <-ticker.C:
 			var err error
-			progress, err = store.GetDeployProgress(ctx, progress.ID)
+			progress, err = store.GetPublicOperationProgress(ctx, progress.ID)
 			if err != nil {
 				return
 			}

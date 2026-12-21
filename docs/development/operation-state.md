@@ -104,14 +104,14 @@ a newly committed transition, not worker ownership or execution permission.
 ## HTTPS operation snapshot
 
 With `serve --state`, `GET /v1/operations/{operation}` accepts the operation ID
-returned by deploy submission over HTTPS. Send the bootstrap administrator's
-Bearer token. The administrator has installation-wide access.
+returned by deploy or cluster apply submission over HTTPS. Send the bootstrap
+administrator's Bearer token. The administrator has installation-wide access.
 
 `200 OK` returns `operation-id`, `kind`, `status`, and `version`. The version
 belongs to operation progress and increases on each recorded transition. The
 response carries `Cache-Control: no-store`. The lookup reads current progress
-of any atomically accepted deploy, including after a later deploy advances the
-project's desired revision. A verified failed deploy also includes `failure-cause`
+of an atomically accepted deploy or cluster apply, including after a later
+request advances the desired revision. A verified failed deploy includes `failure-cause`
 when recorded by deploy preflight or startup completion. Known causes are
 `image-digest-required`, `unsupported-plan`, `startup-timeout`, and
 `runtime-exit`. Intent, raw terminal results, and internal operations remain
@@ -126,7 +126,7 @@ The Go client's `Operation` method reads this snapshot. The CLI uses it for
 ## HTTPS operation events
 
 `GET /v1/operations/{operation}/events` uses the same Bearer credential and
-accepted deploy IDs as the snapshot endpoint. A successful response is
+accepted operation IDs as the snapshot endpoint. A successful response is
 `text/event-stream` with `Cache-Control: no-store`. Each `operation` event
 contains the snapshot as JSON in its `data` field.
 
