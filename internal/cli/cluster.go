@@ -15,5 +15,6 @@ func newClusterCmd() *cobra.Command {
 			cluster, err := client.CreateCluster(ctx, name, token, key)
 			return cluster.ID, err
 		}))
+	cmd.AddCommand(newClusterApplyCmd())
 	return cmd
 }
