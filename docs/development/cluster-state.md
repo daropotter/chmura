@@ -47,3 +47,24 @@ returns `409 Conflict`.
 
 [`chmura cluster create`](../cli.md#register-an-empty-cluster) uses this route
 and prints the returned cluster ID.
+
+## Desired cluster declaration
+
+`Store.WriteClusterDeclaration` keeps an immutable revision of the validated
+[`cluster.yaml`](../reference/cluster.md) bytes for an existing cluster. The
+caller authorizes the target and validates the declaration before writing.
+Each accepted write records a new revision ID and advances the cluster's version
+in one transaction. `Store.CurrentClusterDeclaration` reads the latest revision.
+A cluster starts with no declaration.
+
+The first write expects version zero and an empty revision ID. Later writes
+must name the current version and revision ID. A stale base returns
+`state.ErrConflict`. An exact retry returns the original revision, even after
+another write advances the cluster. Request keys are scoped to one cluster and
+stored as hashes. Reusing a key with a different base or manifest conflicts.
+A missing cluster returns `state.ErrNotFound`.
+
+Schema version 12 adds the initially empty declaration history. The stored
+revision provides the declared locations for later enrollment checks. An
+accepted revision records desired configuration, independent of any runtime
+operation.
