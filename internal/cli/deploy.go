@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -105,14 +104,9 @@ func projectTarget(address string) (apiclient.DeployTarget, error) {
 }
 
 func readDeployManifest(path string) (string, error) {
-	file, err := os.Open(path)
+	data, err := readManifestFile(path, api.MaxDeployRequestBytes)
 	if err != nil {
-		return "", fmt.Errorf("open manifest: %w", err)
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, api.MaxDeployRequestBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read manifest: %w", err)
+		return "", err
 	}
 	if len(data) > api.MaxDeployRequestBytes {
 		return "", errors.New("manifest exceeds the deploy request size limit")

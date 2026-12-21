@@ -10,8 +10,9 @@ chmura cluster apply company:home --file cluster.yaml --dry-run
 chmura cluster apply company:home --file cluster.yaml
 ```
 
-`cluster apply` is the admin-plane twin of `chmura deploy`: same plan, dry-run,
-revisions, operation ID, idempotency key, and revision-conflict handling.
+`cluster apply` uses a plan, dry-run, revisions, an operation ID, an idempotency
+key, and revision-conflict handling. For the current direct-HTTPS invocation
+with a stable cluster ID, see [Apply a cluster declaration](../cli.md#apply-a-cluster-declaration).
 
 !!! note "Declared, not reported"
     `cluster.yaml` declares what an administrator provides. It does **not** list

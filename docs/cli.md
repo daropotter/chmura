@@ -326,6 +326,25 @@ Each invocation generates a fresh request key unless you pass
 `--idempotency-key`. To recover after a lost response, repeat the same name and
 key. Another key for the same name or another name for the same key exits `3`.
 
+## Apply a cluster declaration
+
+Use the cluster ID printed by `chmura cluster create`, the bootstrap
+administrator token in `CHMURA_TOKEN`, and an explicit HTTPS endpoint.
+
+```bash
+chmura cluster apply cl_123 --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --file cluster.yaml --dry-run
+chmura cluster apply cl_123 --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem --file cluster.yaml
+```
+
+The command reads `cluster.yaml` by default and validates the
+[supported fields](development/manifest-validation.md#cluster-declarations).
+Both modes read the current revision base from the cluster. `--dry-run` prints
+the target, base, runtime, and proposed location names. The apply submits the
+file with a fresh request key and writes the completed operation ID to stdout.
+A revision conflict exits `3`.
+
 ## Create a space in an existing cluster
 
 Use the bootstrap administrator token in `CHMURA_TOKEN` and pass the name of
