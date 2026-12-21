@@ -55,7 +55,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	bearer := "Bearer " + string(token)
 	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", bearer, http.StatusUnauthorized, "", 0)
 	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/unknown/events", bearer, http.StatusUnauthorized)
-	checkDeployBase(t, client, baseURL, bearer, http.StatusUnauthorized, 0, "")
+	checkRevisionBase(t, client, baseURL, bearer, http.StatusUnauthorized, 0, "")
 	if resp, _ := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusUnauthorized); resp.Get("WWW-Authenticate") != "Bearer" {
 		t.Fatal("uninitialized server omitted the bearer challenge")
 	}
@@ -64,10 +64,10 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 		t.Fatalf("bootstrap exited %d", code)
 	}
 	wrongToken := writeBootstrapFixture(t, filepath.Join(dir, "unregistered"))
-	checkDeployBase(t, client, baseURL, "", http.StatusUnauthorized, 0, "")
-	checkDeployBase(t, client, baseURL, "Bearer "+string(wrongToken), http.StatusUnauthorized, 0, "")
-	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, 0, "")
-	checkDeployBase(t, client, endpoint+"/v1/spaces/"+space.ID+"/projects/missing/deploy-base", bearer, http.StatusNotFound, 0, "")
+	checkRevisionBase(t, client, baseURL, "", http.StatusUnauthorized, 0, "")
+	checkRevisionBase(t, client, baseURL, "Bearer "+string(wrongToken), http.StatusUnauthorized, 0, "")
+	checkRevisionBase(t, client, baseURL, bearer, http.StatusOK, 0, "")
+	checkRevisionBase(t, client, endpoint+"/v1/spaces/"+space.ID+"/projects/missing/deploy-base", bearer, http.StatusNotFound, 0, "")
 	for _, tc := range []struct {
 		name, auth, key, contentType string
 		body                         []byte
@@ -125,8 +125,8 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil || head.OperationID != result.OperationID || head.Version != 1 {
 		t.Fatalf("HTTP acceptance did not persist selection: %+v error=%v", head, err)
 	}
-	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, head.Version, head.RevisionID)
-	checkDeployBase(t, client, endpoint+"/v1/spaces/another-space/projects/"+project.ID+"/deploy-base", bearer, http.StatusNotFound, 0, "")
+	checkRevisionBase(t, client, baseURL, bearer, http.StatusOK, head.Version, head.RevisionID)
+	checkRevisionBase(t, client, endpoint+"/v1/spaces/another-space/projects/"+project.ID+"/deploy-base", bearer, http.StatusNotFound, 0, "")
 	postDeployment(t, client, url, bearer, "stale", "application/json", body, http.StatusConflict)
 	deployClient, err := apiclient.New(endpoint, client)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	if err != nil || nextHead.Version != 2 || nextHead.BaseRevisionID != head.RevisionID || nextHead.OperationID != next.OperationID {
 		t.Fatalf("HTTP acceptance did not advance selection: %+v error=%v", nextHead, err)
 	}
-	checkDeployBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
+	checkRevisionBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
 	_, replay := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusAccepted)
 	var repeated receipt
 	if err := json.Unmarshal(replay, &repeated); err != nil || repeated.OperationID != result.OperationID || repeated.Status != state.OperationRunning {
@@ -188,7 +188,7 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 func TestCommandWithoutStateKeepsDiscoveryOnly(t *testing.T) {
 	client, endpoint, _ := startDeployServer(t, "")
 	postDeployment(t, client, endpoint+"/v1/spaces/any/projects/any/deployments", "", "", "application/json", nil, http.StatusNotFound)
-	checkDeployBase(t, client, endpoint+"/v1/spaces/any/projects/any/deploy-base", "", http.StatusNotFound, 0, "")
+	checkRevisionBase(t, client, endpoint+"/v1/spaces/any/projects/any/deploy-base", "", http.StatusNotFound, 0, "")
 	checkOperationStatus(t, client, endpoint+"/v1/operations/unknown", "", http.StatusNotFound, "", 0)
 	operationEvents(t, client, http.MethodGet, endpoint+"/v1/operations/unknown/events", "", http.StatusNotFound)
 }
@@ -221,6 +221,11 @@ func operationEvents(t *testing.T, client *http.Client, method, url, auth string
 
 func checkOperationEvent(t *testing.T, stream *bufio.Reader, id string, status state.OperationStatus, version int64) {
 	t.Helper()
+	checkOperationEventKind(t, stream, id, "deploy", status, version)
+}
+
+func checkOperationEventKind(t *testing.T, stream *bufio.Reader, id, kind string, status state.OperationStatus, version int64) {
+	t.Helper()
 	event, err := stream.ReadString('\n')
 	if err != nil || strings.TrimSpace(event) != "event: operation" {
 		t.Fatalf("operation stream did not send a snapshot event: %v", err)
@@ -233,7 +238,7 @@ func checkOperationEvent(t *testing.T, stream *bufio.Reader, id string, status s
 	var snapshot api.OperationSnapshot
 	decoder := json.NewDecoder(strings.NewReader(payload))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&snapshot); err != nil || snapshot.OperationID != id || snapshot.Kind != "deploy" || snapshot.Status != string(status) || snapshot.Version != version {
+	if err := decoder.Decode(&snapshot); err != nil || snapshot.OperationID != id || snapshot.Kind != kind || snapshot.Status != string(status) || snapshot.Version != version {
 		t.Fatalf("operation event did not report %s at version %d", status, version)
 	}
 	if separator, err := stream.ReadString('\n'); err != nil || separator != "\n" {
@@ -249,6 +254,11 @@ func checkEventStreamEnded(t *testing.T, stream *bufio.Reader) {
 }
 
 func checkOperationStatus(t *testing.T, client *http.Client, url, auth string, status int, progress state.OperationStatus, version int64) {
+	t.Helper()
+	checkOperationStatusKind(t, client, url, auth, status, "deploy", progress, version)
+}
+
+func checkOperationStatusKind(t *testing.T, client *http.Client, url, auth string, status int, kind string, progress state.OperationStatus, version int64) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -285,12 +295,12 @@ func checkOperationStatus(t *testing.T, client *http.Client, url, auth string, s
 	if err := decoder.Decode(&snapshot); err != nil {
 		t.Fatal("operation snapshot contained unexpected data")
 	}
-	if id := req.URL.Path[len("/v1/operations/"):]; snapshot.ID != id || snapshot.Kind != "deploy" || snapshot.Status != progress || snapshot.Version != version {
+	if id := req.URL.Path[len("/v1/operations/"):]; snapshot.ID != id || snapshot.Kind != kind || snapshot.Status != progress || snapshot.Version != version {
 		t.Fatalf("operation did not report %s at version %d", progress, version)
 	}
 }
 
-func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status int, version int64, revisionID string) {
+func checkRevisionBase(t *testing.T, client *http.Client, url, auth string, status int, version int64, revisionID string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -305,26 +315,26 @@ func checkDeployBase(t *testing.T, client *http.Client, url, auth string, status
 	}
 	defer res.Body.Close()
 	if res.StatusCode != status {
-		t.Fatalf("HTTPS deploy base status %d, want %d", res.StatusCode, status)
+		t.Fatalf("HTTPS revision base status %d, want %d", res.StatusCode, status)
 	}
 	if status == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
-		t.Fatal("deploy base omitted the bearer challenge")
+		t.Fatal("revision base omitted the bearer challenge")
 	}
 	if status != http.StatusOK {
 		return
 	}
 	if !strings.Contains(res.Header.Get("Cache-Control"), "no-store") {
-		t.Fatal("deploy base response can be stored in a cache")
+		t.Fatal("revision base response can be stored in a cache")
 	}
 	var base struct {
 		Version    *int64  `json:"base-version"`
 		RevisionID *string `json:"base-revision-id"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&base); err != nil {
-		t.Fatal("invalid deploy base response")
+		t.Fatal("invalid revision base response")
 	}
 	if base.Version == nil || base.RevisionID == nil || *base.Version != version || *base.RevisionID != revisionID {
-		t.Fatalf("deploy base did not return version %d and revision %q", version, revisionID)
+		t.Fatalf("revision base did not return version %d and revision %q", version, revisionID)
 	}
 }
 
@@ -402,7 +412,7 @@ func postDeployment(t *testing.T, client *http.Client, url, auth, key, contentTy
 		t.Fatal(err)
 	}
 	if res.StatusCode != want {
-		t.Fatalf("HTTPS deploy status %d, want %d", res.StatusCode, want)
+		t.Fatalf("HTTPS submission status %d, want %d", res.StatusCode, want)
 	}
 	return res.Header, payload
 }

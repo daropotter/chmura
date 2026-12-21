@@ -59,7 +59,7 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 			}
 			return
 		}
-		if !validDeployRequest(request) {
+		if !validManifestBase(request.BaseVersion, request.BaseRevisionID, request.Manifest) {
 			writeAPIError(w, http.StatusBadRequest, "deploy requires a manifest and a valid base version/revision pair")
 			return
 		}
@@ -82,12 +82,12 @@ func RegisterDeployRoutes(mux *http.ServeMux, store AdminDeployStore) {
 	})
 }
 
-func validDeployRequest(request api.DeployRequest) bool {
-	if request.BaseVersion == nil || strings.TrimSpace(request.Manifest) == "" {
+func validManifestBase(version *int64, revisionID, manifest string) bool {
+	if version == nil || strings.TrimSpace(manifest) == "" {
 		return false
 	}
-	if *request.BaseVersion == 0 {
-		return request.BaseRevisionID == ""
+	if *version == 0 {
+		return revisionID == ""
 	}
-	return *request.BaseVersion > 0 && *request.BaseVersion < math.MaxInt64 && strings.TrimSpace(request.BaseRevisionID) != ""
+	return *version > 0 && *version < math.MaxInt64 && strings.TrimSpace(revisionID) != ""
 }

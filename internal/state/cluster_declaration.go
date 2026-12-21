@@ -20,3 +20,9 @@ type WriteClusterDeclarationRequest struct {
 	ExpectedRevisionID string
 	Manifest           []byte
 }
+
+// ClusterApplyAcceptance links an accepted declaration to its completed operation.
+type ClusterApplyAcceptance struct {
+	Operation   Operation
+	Declaration ClusterDeclaration
+}

@@ -144,3 +144,32 @@ func TestClusterDeclarationUpgradesExistingState(t *testing.T) {
 		t.Fatalf("write after migration: changed=%v, error=%v", changed, err)
 	}
 }
+
+func TestClusterApplyRollsBackDeclarationWhenOperationWriteFails(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	store := openStore(t, path)
+	cluster := registeredCluster(t, store, "home")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER reject_cluster_apply BEFORE INSERT ON operations
+		WHEN NEW.kind = 'cluster-apply' BEGIN SELECT RAISE(ABORT, 'operation write failed'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	request := state.WriteClusterDeclarationRequest{ClusterID: cluster.ID, IdempotencyKey: "apply", Manifest: clusterManifest("room-a")}
+	if _, changed, err := store.AcceptClusterApply(ctx, request); err == nil || changed {
+		t.Fatalf("apply returned success after operation write failed: changed=%v, error=%v", changed, err)
+	}
+	if _, err := store.CurrentClusterDeclaration(ctx, cluster.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("failed apply left a declaration: %v", err)
+	}
+	if _, err := db.Exec(`DROP TRIGGER reject_cluster_apply`); err != nil {
+		t.Fatal(err)
+	}
+	if result, changed, err := store.AcceptClusterApply(ctx, request); err != nil || !changed || result.Operation.Status != state.OperationSucceeded || result.Declaration.Version != 1 {
+		t.Fatalf("retry after rollback did not commit declaration and operation: %+v, changed=%v, error=%v", result, changed, err)
+	}
+}
