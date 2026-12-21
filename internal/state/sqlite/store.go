@@ -49,6 +49,9 @@ var bootstrapSchema string
 //go:embed cluster_declarations.sql
 var clusterDeclarationSchema string
 
+//go:embed node_join_tokens.sql
+var nodeJoinTokenSchema string
+
 // Store owns one database handle. Independent handles share database uniqueness
 // constraints; the connection limit is not a distributed ownership mechanism.
 type Store struct{ db *sql.DB }
@@ -148,7 +151,12 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, clusterDeclarationSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 12:
+		if _, err := tx.ExecContext(ctx, nodeJoinTokenSchema); err != nil {
+			return err
+		}
+	case 13:
 	default:
 		return fmt.Errorf("unsupported state schema version %d", version)
 	}

@@ -88,3 +88,17 @@ as `succeeded` with the selected revision in the same transaction. Success
 records the desired declaration. Requests with the same base, manifest bytes,
 and key recover both original IDs. Inspect or watch the recorded operation
 through the [operation endpoints](operation-state.md#https-operation-snapshot).
+
+## Node join token issuance records
+
+`Store.IssueNodeJoinToken` records an expiring verifier for an authorized
+cluster and location. The write transaction reads the current declaration and
+requires the location to be present. The receipt contains an opaque ID, the
+cluster, location, declaration revision ID, and expiry.
+
+The caller supplies the token digest and a future expiry. Schema version 13
+stores only the digest of the credential and hashes the per-cluster idempotency
+key. Credential digests are unique within the installation. An exact retry
+recovers the original receipt, including after the cluster declaration has
+changed. A changed location, digest, or expiry under the same key returns a
+conflict. The issuer retains the bearer token for delivery.
