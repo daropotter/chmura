@@ -63,13 +63,13 @@ func TestBootstrapAdminUpgradesExistingState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Recreate the v10 layout, which is identical apart from the bootstrap table.
+	// Recreate the v10 layout before administrator and cluster declaration state.
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE bootstrap_admin; PRAGMA user_version = 10;"); err != nil {
+	if _, err := db.Exec("DROP TABLE cluster_declarations; DROP TABLE bootstrap_admin; PRAGMA user_version = 10;"); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)
