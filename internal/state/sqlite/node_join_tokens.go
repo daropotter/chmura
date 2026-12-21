@@ -63,7 +63,7 @@ func (s *Store) issueNodeJoinToken(ctx context.Context, request state.IssueNodeJ
 		return state.NodeJoinToken{}, false, err
 	}
 	if !request.ExpiresAt.After(time.Now()) {
-		return state.NodeJoinToken{}, false, errors.New("node join token expiry must be in the future")
+		return state.NodeJoinToken{}, false, state.ErrNodeJoinTokenExpired
 	}
 	issued, _, err := scanNodeJoinToken(tx.QueryRowContext(ctx, `INSERT INTO node_join_tokens
 		(id, cluster_id, location, declaration_id, key_hash, token_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)

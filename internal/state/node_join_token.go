@@ -1,6 +1,12 @@
 package state
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrNodeJoinTokenExpired identifies a new issuance whose expiry is not in the future.
+var ErrNodeJoinTokenExpired = errors.New("node join token expiry must be in the future")
 
 // NodeJoinToken is the issuance receipt for a node enrollment credential.
 // DeclarationID records the cluster revision that declared the location.
