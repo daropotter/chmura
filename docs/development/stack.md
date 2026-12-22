@@ -34,6 +34,7 @@ for the settled choices is in the [engineering decisions](decisions.md).
 | YAML manifests | `goccy/go-yaml` | Safe string encoding in `init`; shared parsing and validation in `internal/manifest` |
 | Image references | `distribution/reference` | Syntax validation in the portable instance planner; registry resolution follows later |
 | Credential store | `zalando/go-keyring` | token in the OS store, only a reference in config |
+| Secrets at rest | stdlib AES-256-GCM, envelope | installation key in a file outside the state DB; a KMS driver later |
 | PKI / mTLS | stdlib `crypto/x509`, `crypto/tls` | reach for step-ca/cfssl only if hand-rolling gets heavy |
 | Interactivity (optional) | `charmbracelet/gum` (subprocess) | never business logic |
 | Interactive channel | WebSocket (public leg) | `app exec`, `app shell`, `port-forward`; relayed to the agent over gRPC |
@@ -59,8 +60,3 @@ schema subset and parser guarantees.
   environment variables.
 - Every state-changing request carries an idempotency key; a deploy carries the
   base revision it expected.
-
-## Open questions
-
-- Which encrypting backend for secrets on day one (the key never lives in the
-  state database).
