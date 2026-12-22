@@ -213,3 +213,34 @@ recoverable from the filesystem layout, so `init` output is reproducible.
 **Consequences.** `docker-compose` remains a product-spec inference source but its
 implementation (service-name extraction) is deferred until a YAML parser is
 adopted; this PR only scans Dockerfiles.
+
+## Secrets at rest: envelope encryption with a key file
+
+The first secrets driver encrypts each secret value with its own random data key
+and wraps that data key with an installation key. The installation key is read
+from a private file on the control-plane host, named explicitly when the server
+starts. The state database holds ciphertext, wrapped data keys and the identifier
+of the installation key that wrapped them; it never holds the installation key.
+
+**Why.** A single-mode installation must work with no external service, which
+rules out a KMS as the first driver. Envelope encryption is the shape a KMS
+driver has too, so adding one later replaces only wrap and unwrap. AES-256-GCM
+from the standard library covers it, in line with the stdlib-first choice for
+PKI. `age` was rejected: it targets files and recipients, and here it would add a
+dependency without adding anything over a standard AEAD.
+
+**Consequences.**
+
+- A backup of the state database is not a secret leak; the key file is backed up
+  separately. Losing the key file loses every secret.
+- The server never generates the key file implicitly. A missing or unreadable
+  file is a precise startup error, like any other missing thing.
+- In HA mode every server reads the same key; distributing it is the operator's
+  job until a KMS driver exists.
+- Each ciphertext is bound to its secret's scope and name as associated data, so
+  a row copied onto another secret fails to decrypt.
+- Rotation rewraps data keys under a new installation key without re-encrypting
+  values, which is why the key identifier is stored.
+
+The driver boundary is wrap and unwrap of a data key. The flag name and the key
+file format are settled with the implementation.
