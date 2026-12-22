@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// ErrNodeJoinTokenExpired identifies a new issuance whose expiry is not in the future.
-var ErrNodeJoinTokenExpired = errors.New("node join token expiry must be in the future")
+// ErrNodeJoinTokenExpired identifies a token whose expiry is at or before the current time.
+var ErrNodeJoinTokenExpired = errors.New("node join token has expired")
 
 // NodeJoinToken is the issuance receipt for a node enrollment credential.
 // DeclarationID records the cluster revision that declared the location.
