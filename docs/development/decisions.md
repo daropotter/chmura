@@ -57,6 +57,44 @@ bootstrap stay small. PostgreSQL/HA and typed query generation remain separate
 work. Durable acceptance alone supplies no execution ownership, generation
 history or completion receipt. See [operation state](operation-state.md).
 
+## State queries: sqlc with one portable query set
+
+`sqlc` generates the typed query layer for both state engines. Queries are written
+once, in a subset both engines accept, and generated into one package per engine.
+Schema and migrations are per engine. A query that cannot be made portable lives
+in an engine-specific directory next to the shared set.
+
+**Why.** A spike ran sqlc v1.31.1 over sixteen queries taken from the current
+adapter and executed the same scenario against SQLite (`modernc.org/sqlite`
+v1.59.0) and PostgreSQL 17 (`pgx` v5 through `database/sql`). sqlc parsed the
+existing SQLite schema files unchanged. With the rules below the generated Go
+differs between engines only in the placeholder syntax of the embedded SQL.
+
+Rules for the portable subset:
+
+- Named parameters (`@name`). `?` is accepted only by the SQLite engine and `$1`
+  only by PostgreSQL.
+- No `GLOB`. A prefix match is
+  `substr(col, 1, length(CAST(@prefix AS TEXT))) = CAST(@prefix AS TEXT)`, which
+  is case-sensitive on both engines and needs no wildcard escaping. `LIKE` is not
+  a substitute: SQLite's is case-insensitive for ASCII.
+- Qualify the columns of `INSERT … SELECT … RETURNING`; sqlc otherwise reports an
+  ambiguous column on both engines.
+- Every query is a static statement. Column lists composed from Go constants, as
+  the hand-written adapter does today, are written out.
+- The PostgreSQL schema uses `BIGINT` where SQLite has `INTEGER`, `BYTEA` for
+  `BLOB`, and keeps 0/1 flags as integers, so both packages get the same Go types.
+
+**Consequences.** The schema cannot be shared: `STRICT`, `PRAGMA user_version` and
+`X''` literals are SQLite-only, so PostgreSQL gets its own migrations and its own
+schema-version record. Each engine package is wrapped by an adapter that maps to
+the portable `state` records, as the SQLite adapter does now. The existing
+adapter keeps its private SQL until the PostgreSQL adapter lands; both move to
+generated queries in that work, not before. The spike did not cover transaction
+semantics: the SQLite adapter serializes writers with one connection and immediate
+transactions, and the PostgreSQL isolation level and locking are decided with the
+HA adapter.
+
 ## Working method: strict TDD, small steps
 
 Outcome → failing tests → implementation until green → review on the PR → merge →

@@ -28,7 +28,7 @@ for the settled choices is in the [engineering decisions](decisions.md).
 | HTTP/JSON/SSE API | `go-chi/chi` + stdlib `net/http` | SSE is trivial |
 | State DB (single mode) | SQLite (embedded) | "single mode" |
 | State DB (HA mode) | PostgreSQL (external, replicated) | "HA mode", any load balancer |
-| DB layer | `sqlc` | typed queries; must serve both engines |
+| DB layer | `sqlc` | one portable query set, a generated package per engine; schema per engine |
 | Agent ↔ control plane | gRPC (bidi stream) + mTLS | outbound; the agent has its own identity |
 | k3s engine | `k8s.io/client-go` | Instance target resolution in `internal/engine/k3s`; k8s objects remain private. `controller-runtime` remains a candidate for reconciliation. |
 | YAML manifests | `goccy/go-yaml` | Safe string encoding in `init`; shared parsing and validation in `internal/manifest` |
