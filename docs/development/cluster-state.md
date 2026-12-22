@@ -115,3 +115,23 @@ carries `Cache-Control: no-store`. The issuer retains the bearer credential and
 receives only the metadata receipt. An unknown cluster or location returns
 `404`, an invalid request or expiry returns `400`, and a key or digest conflict
 returns `409`.
+
+## Node enrollment state
+
+`Store.RedeemNodeJoinToken` takes the presented token digest, the digest of the
+node's DER SubjectPublicKeyInfo, and an idempotency key. The caller must
+verify possession of the node key. The token determines the cluster and
+location. A fresh enrollment requires an unexpired token and a location still
+present in the current cluster declaration.
+
+Schema version 14 stores the node's opaque ID, initial cluster and location,
+current declaration revision ID, and public key digest. The node row references
+its join token uniquely, so recording the node also consumes that token in the
+same transaction. A public key identifies one enrolled node within the
+installation. A rejected write leaves the token available for a valid request.
+
+An exact retry with the same token, key identity, and request key returns the
+original node receipt. A different key identity or request key for a consumed
+token returns `state.ErrConflict`. Enrollment receipts remain stable when later
+declarations change. Future node removal must retain the enrollment binding
+to preserve single-use semantics.
