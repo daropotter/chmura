@@ -48,7 +48,7 @@ the operation rather than holding the connection open:
 { "operation-id": "op_71f28a", "status": "pending" }
 ```
 
-A future bidirectional protocol (WebSocket or similar) will back interactive
+A future bidirectional channel over WebSocket will back interactive
 commands — `chmura app exec`, `chmura app shell`, `chmura port-forward` — but none
 of that is needed for an ordinary deploy.
 

@@ -39,8 +39,33 @@ The internal agent-to-control-plane channel is gRPC (streaming) over mTLS. The
 public API is unchanged: HTTPS + JSON + SSE.
 
 **Why.** A strongly typed contract fits Go; streaming suits reconcile and events;
-mTLS gives the agent its own identity. WebSocket remains open only for the future
-interactive channel (`app exec`, `port-forward`) — a separate decision.
+mTLS gives the agent its own identity. The interactive channel is a separate
+decision, recorded below.
+
+## Interactive channel: WebSocket on the public leg
+
+Interactive commands (`app exec`, `app shell`, `port-forward`) reach the control
+plane over WebSocket, on the same HTTPS listener and with the same authentication
+as the rest of the public API. The control plane relays them to the agent over the
+existing gRPC stream; that leg does not change.
+
+**Why.** Only the public leg was open; the agent leg is gRPC either way.
+
+- A web UI is a planned client of the same control plane. A browser speaks
+  WebSocket natively and cannot open a gRPC bidirectional stream, so a public gRPC
+  channel would still need a WebSocket bridge the day the web UI gets a terminal.
+- An HTTP/1.1 upgrade on port 443 passes the reverse proxies and inspecting
+  middleboxes that homelab and corporate installations sit behind. A public gRPC
+  channel would require HTTP/2 end to end.
+- The public surface stays one thing: HTTPS with JSON, SSE and WebSocket. No
+  protobuf contract is published to clients.
+
+**Consequences.** The control plane translates between WebSocket frames and the
+agent's gRPC messages; that translation is written and tested once. Public gRPC
+was rejected: its advantage is a pure relay with one `.proto` contract across both
+legs, which the browser case removes. The frame vocabulary (input, output, resize,
+close, exit code, forwarded streams) and the library are settled with the first
+interactive command, not here.
 
 ## Single-mode state: SQLite with a pure-Go driver
 
