@@ -102,3 +102,16 @@ key. Credential digests are unique within the installation. An exact retry
 recovers the original receipt, including after the cluster declaration has
 changed. A changed location, digest, or expiry under the same key returns a
 conflict. The issuer retains the bearer token for delivery.
+
+With `serve --state`, `POST /v1/clusters/{cluster}/node-join-tokens` accepts an
+administrator Bearer token and one `Idempotency-Key` header. The JSON body
+contains `location`, `token-digest` (a SHA-256 digest encoded as 64 hexadecimal
+characters), and `expires-at` (an RFC 3339 timestamp). For a new issuance, the
+expiry must be in the future. The request size limit is 4 KiB.
+
+An accepted issuance or exact replay returns `201 Created` with `token-id`,
+`cluster-id`, `location`, `declaration-id`, and `expires-at`. The response
+carries `Cache-Control: no-store`. The issuer retains the bearer credential and
+receives only the metadata receipt. An unknown cluster or location returns
+`404`, an invalid request or expiry returns `400`, and a key or digest conflict
+returns `409`.
