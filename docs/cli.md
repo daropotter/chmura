@@ -345,6 +345,24 @@ the target, base, runtime, and proposed location names. The apply submits the
 file with a fresh request key and writes the completed operation ID to stdout.
 A revision conflict exits `3`.
 
+## Issue a node join token
+
+Use the cluster ID printed by `chmura cluster create`, a location from the
+current cluster declaration, and the administrator token in `CHMURA_TOKEN`.
+
+```bash
+chmura node token create --cluster cl_123 --location server-room-a --ttl 15m \
+  --token-file node-join.token --endpoint https://chmura.home:7443 \
+  --ca-cert home-ca.pem
+```
+
+The command generates the credential locally, sends its verifier over HTTPS,
+and writes the credential to the new private file on successful issuance. It
+prints the issuance ID to stdout. The server records an absolute expiry based
+on `--ttl`. Use a new destination path. If issuance cannot be confirmed or
+the destination becomes unavailable after issuance, the error gives the path
+of the retained private file.
+
 ## Create a space in an existing cluster
 
 Use the bootstrap administrator token in `CHMURA_TOKEN` and pass the name of
