@@ -135,3 +135,21 @@ original node receipt. A different key identity or request key for a consumed
 token returns `state.ErrConflict`. Enrollment receipts remain stable when later
 declarations change. Future node removal must retain the enrollment binding
 to preserve single-use semantics.
+
+### HTTPS node join
+
+With `serve --state`, `POST /v1/nodes/join` accepts a node join Bearer token
+(`njt_` followed by 64 lowercase hexadecimal characters) and one
+`Idempotency-Key` header. The JSON body contains `csr`, a base64-encoded DER
+PKCS#10 certificate request signed by the node's private key. The request size
+limit is 4 KiB.
+
+The server verifies the signature before attempting redemption. It hashes the
+canonical DER SubjectPublicKeyInfo of the verified key. The token determines
+assignment. The CSR subject and extensions have no effect on enrollment.
+
+A successful enrollment or exact replay returns `201 Created` with `node-id`,
+`cluster-id`, `location`, and `declaration-id`. Responses carry
+`Cache-Control: no-store`. An invalid request or signature returns `400`, an
+invalid or unavailable token returns `401`, and an enrollment conflict returns
+`409`. Certificate issuance and agent-side credential storage are future steps.

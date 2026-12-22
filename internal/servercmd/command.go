@@ -100,6 +100,7 @@ func newServeCmd() *cobra.Command {
 				server.RegisterClusterRoutes(handler, database)
 				server.RegisterClusterApplyRoutes(handler, database)
 				server.RegisterNodeJoinTokenRoute(handler, database)
+				server.RegisterNodeJoinRoute(handler, database)
 				server.RegisterSpaceRoutes(handler, database)
 				server.RegisterProjectRoutes(handler, database)
 				server.RegisterDeployRoutes(handler, database)
