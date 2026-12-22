@@ -36,6 +36,7 @@ for the settled choices is in the [engineering decisions](decisions.md).
 | Credential store | `zalando/go-keyring` | token in the OS store, only a reference in config |
 | PKI / mTLS | stdlib `crypto/x509`, `crypto/tls` | reach for step-ca/cfssl only if hand-rolling gets heavy |
 | Interactivity (optional) | `charmbracelet/gum` (subprocess) | never business logic |
+| Interactive channel | WebSocket (public leg) | `app exec`, `app shell`, `port-forward`; relayed to the agent over gRPC |
 
 Single-mode operation acceptance now uses SQLite through the pure-Go
 `modernc.org/sqlite` driver, without changing the Go floor or CGO-free releases.
@@ -61,7 +62,5 @@ schema subset and parser guarantees.
 
 ## Open questions
 
-- WebSocket vs gRPC for the future interactive channel (`app exec`,
-  `port-forward`).
 - Which encrypting backend for secrets on day one (the key never lives in the
   state database).
