@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
@@ -70,6 +71,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func newServeCmd() *cobra.Command {
 	var address, profile, certFile, keyFile, statePath, deployConfigPath string
+	var nodeCACert, nodeCAKey string
 	cmd := &cobra.Command{
 		Use: "serve", Short: "Serve the control-plane API over HTTPS", Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (result error) {
@@ -82,6 +84,10 @@ func newServeCmd() *cobra.Command {
 			if cmd.Flags().Changed("deploy-config") && (strings.TrimSpace(deployConfigPath) == "" || statePath == "") {
 				return &usageError{errors.New("--deploy-config requires a path and --state")}
 			}
+			configureNodeCA := cmd.Flags().Changed("node-ca-cert") || cmd.Flags().Changed("node-ca-key")
+			if configureNodeCA && (nodeCACert == "" || nodeCAKey == "" || statePath == "") {
+				return &usageError{errors.New("node certificate issuance requires --node-ca-cert, --node-ca-key and --state")}
+			}
 			handler, err := server.NewHandler(profile)
 			if err != nil {
 				return &usageError{err}
@@ -89,6 +95,13 @@ func newServeCmd() *cobra.Command {
 			certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
 			if err != nil {
 				return fmt.Errorf("load TLS certificate: %w", err)
+			}
+			var nodeIssuer *identity.NodeCertificateIssuer
+			if configureNodeCA {
+				nodeIssuer, err = identity.LoadNodeCertificateIssuer(nodeCACert, nodeCAKey)
+				if err != nil {
+					return err
+				}
 			}
 			var worker server.DeployWorker
 			if cmd.Flags().Changed("state") {
@@ -100,7 +113,7 @@ func newServeCmd() *cobra.Command {
 				server.RegisterClusterRoutes(handler, database)
 				server.RegisterClusterApplyRoutes(handler, database)
 				server.RegisterNodeJoinTokenRoute(handler, database)
-				server.RegisterNodeJoinRoute(handler, database)
+				server.RegisterNodeJoinRoute(handler, database, nodeIssuer)
 				server.RegisterSpaceRoutes(handler, database)
 				server.RegisterProjectRoutes(handler, database)
 				server.RegisterDeployRoutes(handler, database)
@@ -146,5 +159,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&keyFile, "tls-key", "", "PEM private key file")
 	cmd.Flags().StringVar(&statePath, "state", "", "Absolute path to the single-mode state database")
 	cmd.Flags().StringVar(&deployConfigPath, "deploy-config", "", "JSON configuration for a single project's deploy worker")
+	cmd.Flags().StringVar(&nodeCACert, "node-ca-cert", "", "PEM CA certificate for node client certificates")
+	cmd.Flags().StringVar(&nodeCAKey, "node-ca-key", "", "PEM CA signing key for node client certificates")
 	return cmd
 }

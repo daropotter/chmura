@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,7 +19,8 @@ import (
 func TestJoinNodeOverHTTPS(t *testing.T) {
 	token, _ := identity.GenerateNodeJoinToken()
 	csr := []byte{1, 2, 3}
-	receipt := api.NodeJoined{ID: "node-1", ClusterID: "home", Location: "room-a", DeclarationID: "declaration-1"}
+	receipt := api.NodeJoined{ID: "node-1", ClusterID: "home", Location: "room-a", DeclarationID: "declaration-1",
+		CertificateDER: []byte("fixture certificate DER")}
 
 	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/chmura/v1/nodes/join" || r.URL.RawQuery != "" ||
@@ -54,7 +56,7 @@ func TestJoinNodeOverHTTPS(t *testing.T) {
 	ctx := context.Background()
 	for range 2 {
 		got, err := client.JoinNode(ctx, token, "join-key", csr)
-		if err != nil || got != receipt {
+		if err != nil || !reflect.DeepEqual(got, receipt) {
 			t.Fatal("join did not return the recorded node receipt")
 		}
 	}

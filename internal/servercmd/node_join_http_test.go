@@ -18,7 +18,8 @@ import (
 	"github.com/daropotter/chmura/internal/state/sqlite"
 )
 
-func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
+func prepareNodeJoin(t *testing.T) (string, string, state.ClusterDeclaration) {
+	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	store, err := sqlite.Open(ctx, path)
@@ -30,7 +31,7 @@ func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, _, err := store.AcceptClusterApply(ctx, state.WriteClusterDeclarationRequest{
+	accepted, _, err := store.AcceptClusterApply(ctx, state.WriteClusterDeclarationRequest{
 		ClusterID: cluster.ID, IdempotencyKey: "declare-cluster",
 		Manifest: []byte("version: 1\nruntime: {engine: k3s}\nlocations: {room-a: {}}\n"),
 	})
@@ -44,6 +45,11 @@ func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return path, token, accepted.Declaration
+}
+
+func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
+	path, token, declaration := prepareNodeJoin(t)
 	client, endpoint, _ := startDeployServer(t, path)
 	url := endpoint + "/v1/nodes/join"
 	type receipt struct {
@@ -88,7 +94,7 @@ func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
 	invalid[len(invalid)-1] ^= 1
 	submit(bearer, "join", nodeJoinBody(t, invalid), http.StatusBadRequest)
 	joined := submit(bearer, "join", body, http.StatusCreated)
-	if joined.ClusterID != cluster.ID || joined.Location != "room-a" || joined.DeclarationID != applied.Declaration.ID {
+	if joined.ClusterID != declaration.ClusterID || joined.Location != "room-a" || joined.DeclarationID != declaration.ID {
 		t.Fatalf("join did not use the token assignment: %+v", joined)
 	}
 	if replay := submit(bearer, "join", body, http.StatusCreated); replay != joined {
