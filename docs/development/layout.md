@@ -1,8 +1,8 @@
 # Repository layout
 
 A monorepo: one module, one `go.mod`, the binaries as `cmd/<artifact>`. The
-inside of each module is left open for now — we don't decompose ahead of the
-architecture; it fills in as the code lands.
+inside of `internal/` is layered by role and fills in as the code lands; we don't
+decompose ahead of the architecture.
 
 ```text
 chmura/
@@ -13,6 +13,13 @@ chmura/
 │   └── chmura-dev/           # local development profile
 │
 ├── internal/                 # all private logic (Go's import boundary)
+│   ├── api/                  # JSON contracts shared by clients and the server
+│   ├── apiclient/            # HTTPS client of an installation
+│   ├── cli/                  # the chmura commands
+│   ├── server/, servercmd/   # the control-plane API and its command line
+│   ├── state/                # portable records; state/sqlite is the adapter
+│   ├── engine/k3s/           # the k3s engine adapter
+│   └── …                     # manifest, deployment, probe, supervision, identity
 │
 ├── api/                      # contracts (placeholder; arrives with need)
 │   └── proto/                # gRPC agent ↔ server (mTLS)
@@ -33,6 +40,9 @@ chmura/
   yet.
 - Whatever is shared between binaries (the model, contracts, version, PKI) also
   lives under `internal/`.
+- Packages are layers, not planes. User-plane and admin-plane resources share
+  each layer; the plane is a permission checked in `internal/server`. See the
+  [engineering decisions](decisions.md).
 - `api/proto/` appears with the first gRPC contract — we don't create an empty
   one.
 
