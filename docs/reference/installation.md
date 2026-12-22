@@ -185,11 +185,12 @@ secrets:
 
 Regardless of driver, the key that encrypts secrets never lives in the state
 database — otherwise a routine state backup would be a complete secret leak.
+The built-in driver reads its key from a private file on the control-plane host;
+back that file up separately from the state database.
 
 !!! note "Deferred"
-    The set of external drivers (Vault, OpenBao, …) and where the encrypting key
-    is stored are being settled. The `driver` field exists from the start so
-    adding one is not a breaking change.
+    The set of external drivers (Vault, OpenBao, …) is being settled. The
+    `driver` field exists from the start so adding one is not a breaking change.
 
 ## Complete example
 
