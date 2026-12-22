@@ -33,6 +33,24 @@ One repository, one `go.mod`, binaries as `cmd/<artifact>`.
 API, PKI). A monorepo gives them one versioning story, one pipeline, and no drift
 between binaries. See the [repo layout](layout.md).
 
+## `internal/` is layered by role, not split by plane
+
+Packages under `internal/` follow the technical layer: contracts, client, CLI,
+server, state, engine. User-plane resources (spaces, projects) and admin-plane
+resources (clusters, node join tokens) sit side by side in each layer. There is
+no `user` or `admin` package tree.
+
+**Why.** The two planes are one CLI and one API, split only by permission. A
+plane is therefore an attribute of a request, not a place in the code. Splitting
+packages by plane would duplicate the model or force a third shared tree for
+whatever both planes touch, and machinery such as operations and idempotency
+already serves both.
+
+**Consequences.** The permission check happens once, in `internal/server`, before
+a handler reaches state; packages below it do not know about planes. A new
+resource adds a file to each layer it needs instead of a new top-level package.
+See the [repo layout](layout.md) for the current packages.
+
 ## Agent ↔ control-plane channel: gRPC (+ mTLS)
 
 The internal agent-to-control-plane channel is gRPC (streaming) over mTLS. The
