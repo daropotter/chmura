@@ -136,6 +136,17 @@ token returns `state.ErrConflict`. Enrollment receipts remain stable when later
 declarations change. Future node removal must retain the enrollment binding
 to preserve single-use semantics.
 
+### Initial client certificate state
+
+Schema version 15 adds the initial client certificate DER to the enrollment
+row. `Store.RedeemNodeJoinTokenWithCertificate` uses the caller's local signer
+after it reserves the node identity. The node, token consumption, and
+certificate commit together. A signing failure rolls back a fresh enrollment.
+An exact retry returns the original certificate without calling the signer,
+including after token expiry. A previously recorded enrollment without a
+certificate can receive one with an exact retry while the token is valid and
+its location is still declared. The original node assignment is preserved.
+
 ### HTTPS node join
 
 With `serve --state`, `POST /v1/nodes/join` accepts a node join Bearer token
