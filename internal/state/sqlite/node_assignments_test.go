@@ -185,3 +185,85 @@ func TestNodeAssignmentMigrationPreservesEnrollment(t *testing.T) {
 		t.Fatalf("schema upgrade did not retain the node and generation: %+v created=%v error=%v", assignment, created, err)
 	}
 }
+
+func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	store := openStore(t, path)
+	declaration, _, _ := enrollmentFixture(t, store)
+	node, neighbor := enrolledNode(t, store, declaration.ClusterID, "a"), enrolledNode(t, store, declaration.ClusterID, "b")
+	project := registeredProject(t, store, "production", "shop")
+	// Version n of the node is the slot's generation n.
+	admit := func(id string, base int64) state.ProcessObservation {
+		t.Helper()
+		request := admittedSlot(t, store, project, "web/0", id, base)
+		request.NodeID = node.ID
+		if _, _, err := store.AssignGeneration(ctx, request); err != nil {
+			t.Fatal(err)
+		}
+		return state.ProcessObservation{Scope: project.ID, SlotID: "web/0", GenerationID: id, IdempotencyKey: "observe-" + id,
+			Identity: []byte("process-" + id), StartedAt: time.Now().UTC()}
+	}
+	observe := func(process state.ProcessObservation, ready bool) {
+		t.Helper()
+		process.EverReady = ready
+		if _, _, err := store.RecordProcess(ctx, process); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(moment string, running, retiring []int64) {
+		t.Helper()
+		assigned, err := store.ListNodeAssignments(ctx, node.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retired, err := store.ListNodeRetirements(ctx, node.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions := func(list []state.NodeAssignment) (result []int64) {
+			for _, item := range list {
+				result = append(result, item.Version)
+			}
+			return result
+		}
+		if got, want := versions(assigned), running; !slices.Equal(got, want) {
+			t.Fatalf("%s: assignments %v, want %v", moment, got, want)
+		}
+		if got, want := versions(retired), retiring; !slices.Equal(got, want) {
+			t.Fatalf("%s: retirements %v, want %v", moment, got, want)
+		}
+	}
+
+	observe(admit("one", 0), true)
+	expect("first version ready", []int64{1}, nil)
+	two := admit("two", 1)
+	expect("second version starting", []int64{2}, nil)
+	if err := store.RecordNodeRetirement(ctx, node.ID, 1); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("the serving version was recorded as stopped: %v", err)
+	}
+	observe(two, false)
+	if _, _, err := store.RecordProcessTerminal(ctx, terminalObservation(two, state.ProcessStartupTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	expect("second version failed", nil, []int64{2})
+	admit("three", 2)
+	four := admit("four", 3)
+	expect("third version superseded before readiness", []int64{4}, []int64{2, 3})
+	observe(four, true)
+	expect("fourth version ready", []int64{4}, []int64{1, 2, 3})
+
+	if err := store.RecordNodeRetirement(ctx, neighbor.ID, 1); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("another node's retirement was accepted: %v", err)
+	}
+	for range 2 {
+		if err := store.RecordNodeRetirement(ctx, node.ID, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, path)
+	expect("second version stopped, after reopen", []int64{4}, []int64{1, 3})
+}

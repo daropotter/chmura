@@ -61,6 +61,9 @@ var nodeJoinCertificateSchema string
 //go:embed node_assignments.sql
 var nodeAssignmentSchema string
 
+//go:embed node_retirements.sql
+var nodeRetirementSchema string
+
 // Store owns one database handle. Independent handles share database uniqueness
 // constraints; the connection limit is not a distributed ownership mechanism.
 type Store struct{ db *sql.DB }
@@ -180,7 +183,12 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, nodeAssignmentSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 16:
+		if _, err := tx.ExecContext(ctx, nodeRetirementSchema); err != nil {
+			return err
+		}
+	case 17:
 	default:
 		return fmt.Errorf("unsupported state schema version %d", version)
 	}

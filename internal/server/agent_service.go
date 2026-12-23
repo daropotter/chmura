@@ -30,6 +30,8 @@ const desiredStateInterval = time.Second
 type nodeStore interface {
 	GetNode(context.Context, string) (state.Node, error)
 	ListNodeAssignments(context.Context, string) ([]state.NodeAssignment, error)
+	ListNodeRetirements(context.Context, string) ([]state.NodeAssignment, error)
+	RecordNodeRetirement(context.Context, string, int64) error
 	assignmentReportStore
 }
 
@@ -97,36 +99,30 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			}
 		}
 	}()
-	var delivered []int64
+	var delivered [2][]int64
 	deliver := func(first bool) error {
 		assignments, err := s.nodes.ListNodeAssignments(ctx, node.ID)
 		if err != nil {
 			return sessionError(ctx, err, "could not read the node's assignments")
 		}
-		desired := &agentv1.DesiredState{}
+		retirements, err := s.nodes.ListNodeRetirements(ctx, node.ID)
+		if err != nil {
+			return sessionError(ctx, err, "could not read the node's retirements")
+		}
 		// A version names one immutable assignment, so equal versions mean equal
 		// work. The agent already knows the process facts of its own session.
-		var versions []int64
-		for _, assignment := range assignments {
-			versions = append(versions, assignment.Version)
-		}
-		if !first && slices.Equal(versions, delivered) {
+		current := [2][]int64{assignmentVersions(assignments), assignmentVersions(retirements)}
+		if !first && slices.Equal(current[0], delivered[0]) && slices.Equal(current[1], delivered[1]) {
 			return nil
 		}
-		for _, assignment := range assignments {
-			generation := assignment.Generation
-			message := &agentv1.Assignment{Version: assignment.Version, ProjectId: generation.Scope, SlotId: generation.SlotID,
-				GenerationId: generation.ID, OperationId: generation.OperationID, Intent: generation.Intent}
-			process, err := s.nodes.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
-			if err == nil {
-				message.RecordedProcess = &agentv1.RecordedProcess{Identity: process.Identity, StartedAt: timestamppb.New(process.StartedAt),
-					EverReady: process.EverReady, Failed: process.Terminal != nil}
-			} else if !errors.Is(err, state.ErrNotFound) {
-				return sessionError(ctx, err, "could not read the process of an assignment")
-			}
-			desired.Assignments = append(desired.Assignments, message)
+		desired := &agentv1.DesiredState{}
+		if desired.Assignments, err = s.assignmentMessages(ctx, assignments); err != nil {
+			return sessionError(ctx, err, "could not read the process of an assignment")
 		}
-		delivered = versions
+		if desired.Retirements, err = s.assignmentMessages(ctx, retirements); err != nil {
+			return sessionError(ctx, err, "could not read the process of a retirement")
+		}
+		delivered = current
 		return stream.Send(&agentv1.SessionResponse{Message: &agentv1.SessionResponse_DesiredState{DesiredState: desired}})
 	}
 	if err := deliver(true); err != nil {
@@ -162,6 +158,15 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 				}
 				continue
 			}
+			if report := next.request.GetRetirementReport(); report != nil {
+				// A report that does not match leaves the desired state as it is,
+				// which tells the agent what still holds.
+				err := s.nodes.RecordNodeRetirement(ctx, node.ID, report.GetVersion())
+				if err != nil && !errors.Is(err, state.ErrConflict) && !errors.Is(err, state.ErrNotFound) {
+					return sessionError(ctx, err, "could not record the retirement report")
+				}
+				continue
+			}
 			if next.request.GetHeartbeat() == nil {
 				continue
 			}
@@ -171,6 +176,33 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			}
 		}
 	}
+}
+
+func assignmentVersions(assignments []state.NodeAssignment) []int64 {
+	versions := make([]int64, 0, len(assignments))
+	for _, assignment := range assignments {
+		versions = append(versions, assignment.Version)
+	}
+	return versions
+}
+
+// assignmentMessages adds the recorded process to each assignment.
+func (s agentService) assignmentMessages(ctx context.Context, assignments []state.NodeAssignment) ([]*agentv1.Assignment, error) {
+	var messages []*agentv1.Assignment
+	for _, assignment := range assignments {
+		generation := assignment.Generation
+		message := &agentv1.Assignment{Version: assignment.Version, ProjectId: generation.Scope, SlotId: generation.SlotID,
+			GenerationId: generation.ID, OperationId: generation.OperationID, Intent: generation.Intent}
+		process, err := s.nodes.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
+		if err == nil {
+			message.RecordedProcess = &agentv1.RecordedProcess{Identity: process.Identity, StartedAt: timestamppb.New(process.StartedAt),
+				EverReady: process.EverReady, Failed: process.Terminal != nil}
+		} else if !errors.Is(err, state.ErrNotFound) {
+			return nil, err
+		}
+		messages = append(messages, message)
+	}
+	return messages, nil
 }
 
 // sessionError hides internal details from the agent but keeps cancellation and

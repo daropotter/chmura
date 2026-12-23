@@ -233,3 +233,54 @@ func TestAgentReportCannotReachOtherOrObsoleteWork(t *testing.T) {
 		t.Fatalf("rejected reports changed the deploy: %s", operation.Status)
 	}
 }
+
+func TestAgentRetiresAReplacedVersionOnce(t *testing.T) {
+	ctx := context.Background()
+	fixture := newReportFixture(t)
+	stream := fixture.open(t)
+	if !report(t, stream, fixture.observed(true)) {
+		t.Fatal("first version was not recorded")
+	}
+	op, _, err := fixture.store.Accept(ctx, state.Submission{Scope: fixture.project.ID, IdempotencyKey: "next", Kind: "restart", Intent: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.store.Update(ctx, state.OperationUpdate{Scope: fixture.project.ID, OperationID: op.ID, IdempotencyKey: "start",
+		ExpectedVersion: op.Version, Status: state.OperationRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.store.AdmitGeneration(ctx, state.GenerationRequest{Scope: fixture.project.ID, SlotID: "web/0", ID: "second",
+		OperationID: op.ID, IdempotencyKey: "second", ExpectedVersion: 1, Intent: []byte("intent")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.store.RecordProcess(ctx, state.ProcessObservation{Scope: fixture.project.ID, SlotID: "web/0", GenerationID: "second",
+		IdempotencyKey: "ready", Identity: []byte("process-b"), StartedAt: time.Now().UTC(), EverReady: true}); err != nil {
+		t.Fatal(err)
+	}
+	next := func(done func(*agentv1.DesiredState) bool) *agentv1.DesiredState {
+		t.Helper()
+		for {
+			response, err := stream.Recv()
+			if err != nil {
+				t.Fatalf("expected desired state was not delivered: %v", err)
+			}
+			if desired := response.GetDesiredState(); desired != nil && done(desired) {
+				return desired
+			}
+		}
+	}
+	retired := next(func(desired *agentv1.DesiredState) bool { return len(desired.GetRetirements()) > 0 }).GetRetirements()
+	if len(retired) != 1 || retired[0].GetVersion() != fixture.assignment.Version || string(retired[0].GetRecordedProcess().GetIdentity()) != "process-a" ||
+		len(retired[0].GetIntent()) == 0 {
+		t.Fatalf("retirement does not identify the replaced process: %+v", retired)
+	}
+	if err := stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_RetirementReport{
+		RetirementReport: &agentv1.RetirementReport{Version: retired[0].GetVersion()}}}); err != nil {
+		t.Fatal(err)
+	}
+	next(func(desired *agentv1.DesiredState) bool { return len(desired.GetRetirements()) == 0 })
+	stream = fixture.open(t)
+	if first := next(func(*agentv1.DesiredState) bool { return true }); len(first.GetRetirements()) != 0 {
+		t.Fatalf("a stopped process is still being retired: %+v", first.GetRetirements())
+	}
+}
