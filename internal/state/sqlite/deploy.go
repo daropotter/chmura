@@ -48,7 +48,7 @@ func deployFailureCause(result []byte) string {
 		return ""
 	}
 	switch failure.Cause {
-	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan),
+	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan), string(state.DeployAgentNodeRequired),
 		string(state.ProcessStartupTimeout), string(state.ProcessExited), state.DeploySuperseded:
 		return failure.Cause
 	default:

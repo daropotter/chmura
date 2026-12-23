@@ -124,7 +124,7 @@ func TestDeployUpdatesARunningApplication(t *testing.T) {
 	t.Cleanup(app.Close)
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
-	deploy := func(endpoint, version string, want int) {
+	deploy := func(endpoint, version string, want int) string {
 		t.Helper()
 		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
 			image(version), port))
@@ -134,6 +134,7 @@ func TestDeployUpdatesARunningApplication(t *testing.T) {
 		if code := cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, &out, &diagnostics); code != want {
 			t.Fatalf("deploy of version %s exited %d, want %d: %s", version, code, want, diagnostics.String())
 		}
+		return diagnostics.String()
 	}
 	// expect waits until exactly these versions have an instance.
 	expect := func(versions ...string) {
@@ -156,6 +157,10 @@ func TestDeployUpdatesARunningApplication(t *testing.T) {
 	// The first version was deployed before the project had an agent.
 	endpoint, _, stop, done := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", serverConfig))
 	deploy(endpoint, "a", cli.ExitOK)
+	expect("a")
+	if diagnostics := deploy(endpoint, "b", cli.ExitError); !strings.Contains(diagnostics, "agent-node-required") {
+		t.Fatalf("an update without an agent node does not say what is missing: %s", diagnostics)
+	}
 	expect("a")
 	stop()
 	awaitExit(t, done, 130, 5*time.Second, "server without an agent node")

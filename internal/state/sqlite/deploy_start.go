@@ -37,7 +37,7 @@ func (s *Store) FailPendingDeploy(ctx context.Context, request state.DeployPrefl
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err
 	}
-	if request.Cause != state.DeployImageDigestRequired && request.Cause != state.DeployUnsupportedPlan {
+	if request.Cause != state.DeployImageDigestRequired && request.Cause != state.DeployUnsupportedPlan && request.Cause != state.DeployAgentNodeRequired {
 		return state.Operation{}, false, errors.New("pending deploy failure requires a known preflight cause")
 	}
 	result, err := json.Marshal(struct {

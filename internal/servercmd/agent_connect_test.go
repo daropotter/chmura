@@ -195,7 +195,7 @@ func TestAgentStopsWhenItsIdentityIsRejectedOnReconnect(t *testing.T) {
 	lines, _, done := startAgentConnectLines(t, append([]string{"--address", proxy.address, "--ca-cert", fixture.serverCert,
 		"--identity-dir", fixture.identityDir}, fastReconnect...)...)
 	awaitConnected(t, lines)
-	db, err := sql.Open("sqlite", fixture.statePath)
+	db, err := sql.Open("sqlite", fixture.statePath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
