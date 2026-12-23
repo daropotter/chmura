@@ -163,4 +163,14 @@ A successful enrollment or exact replay returns `201 Created` with `node-id`,
 `cluster-id`, `location`, and `declaration-id`. Responses carry
 `Cache-Control: no-store`. An invalid request or signature returns `400`, an
 invalid or unavailable token returns `401`, and an enrollment conflict returns
-`409`. Certificate issuance and agent-side credential storage are future steps.
+`409`.
+
+To issue client certificates, pass `--node-ca-cert` and `--node-ca-key` to
+`serve --state`. These files contain the installation's node CA certificate
+and signing key. An enrollment on a server with a node CA also returns
+`client-certificate`, the base64-encoded DER leaf. Its only extended key usage
+is client authentication, and its URI subject alternative name is
+`urn:chmura:node:<node-id>`. The certificate is valid for up to 30 days,
+bounded by the CA expiry. An exact retry returns the saved leaf.
+If the CA cannot issue a usable client certificate, the join fails with
+`500` and the enrollment write is rolled back.
