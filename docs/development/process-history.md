@@ -63,8 +63,11 @@ The closed set of causes preserves different meanings:
 - `unhealthy`: Chmura's independent healthy threshold failed after first
   readiness. It conflicts unless `EverReady` is already true; ordinary loss of
   readiness is not this cause.
+- `instance-lost`: the runtime confirmed that the instance no longer exists, was
+  replaced, or stopped without a usable record of its exit. It may precede first
+  readiness. The time is when this was observed.
 
-Observation loss, unavailability, replacement and owner cancellation are rejected
+Observation loss, unavailability and owner cancellation are rejected
 as terminal causes. They remain reconciliation/ownership concerns and provide no
 crash or restart evidence. A healthy or startup failure does not prove that the
 runtime has physically stopped. No cause alone authorizes a restart.

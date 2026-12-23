@@ -16,14 +16,17 @@ type Process struct {
 }
 
 // ProcessTerminalCause distinguishes a confirmed runtime exit from Chmura's
-// startup and independent healthy failures. Observation loss, replacement,
-// unavailability and owner cancellation are not terminal failure evidence.
+// startup and independent healthy failures. Observation loss, unavailability and
+// owner cancellation are not terminal failure evidence.
 type ProcessTerminalCause string
 
 const (
 	ProcessExited         ProcessTerminalCause = "runtime-exit"
 	ProcessStartupTimeout ProcessTerminalCause = "startup-timeout"
 	ProcessUnhealthy      ProcessTerminalCause = "unhealthy"
+	// InstanceLost means that the runtime confirmed that the instance no longer
+	// exists or has stopped, without a usable record of how the process ended.
+	InstanceLost ProcessTerminalCause = "instance-lost"
 )
 
 // ProcessTerminal permanently closes supervision for one exact process. It is

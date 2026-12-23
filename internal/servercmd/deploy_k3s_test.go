@@ -381,4 +381,13 @@ func TestAgentRestartOnK3s(t *testing.T) {
 	if k3s.onlyPod(t).UID != last.UID || strings.Contains(k3s.run(t, "status", k3s.target), "Restarts:") {
 		t.Fatal("a working version was restarted")
 	}
+
+	// Someone deletes the instance outside Chmura, as a node drain does.
+	if err := k3s.client.Pods(k3s.namespace).Delete(ctx, last.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	k3s.awaitStatus(t, "Restarts: 1", "First readiness recorded: yes")
+	if k3s.awaitSettled(t).UID == last.UID {
+		t.Fatal("the deleted instance was not replaced")
+	}
 }

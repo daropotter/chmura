@@ -31,6 +31,8 @@ const (
 	ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT ProcessFailureCause = 1
 	// The process still runs, but its healthy rule failed.
 	ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY ProcessFailureCause = 2
+	// The instance is gone or stopped, and the runtime does not know how it ended.
+	ProcessFailureCause_PROCESS_FAILURE_CAUSE_INSTANCE_LOST ProcessFailureCause = 3
 )
 
 // Enum value maps for ProcessFailureCause.
@@ -39,11 +41,13 @@ var (
 		0: "PROCESS_FAILURE_CAUSE_UNSPECIFIED",
 		1: "PROCESS_FAILURE_CAUSE_RUNTIME_EXIT",
 		2: "PROCESS_FAILURE_CAUSE_UNHEALTHY",
+		3: "PROCESS_FAILURE_CAUSE_INSTANCE_LOST",
 	}
 	ProcessFailureCause_value = map[string]int32{
-		"PROCESS_FAILURE_CAUSE_UNSPECIFIED":  0,
-		"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT": 1,
-		"PROCESS_FAILURE_CAUSE_UNHEALTHY":    2,
+		"PROCESS_FAILURE_CAUSE_UNSPECIFIED":   0,
+		"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT":  1,
+		"PROCESS_FAILURE_CAUSE_UNHEALTHY":     2,
+		"PROCESS_FAILURE_CAUSE_INSTANCE_LOST": 3,
 	}
 )
 
@@ -83,6 +87,8 @@ const (
 	StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT StartupFailureCause = 1
 	// The process ran, but was not ready in time.
 	StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT StartupFailureCause = 2
+	// The instance is gone or stopped, and the runtime does not know how it ended.
+	StartupFailureCause_STARTUP_FAILURE_CAUSE_INSTANCE_LOST StartupFailureCause = 3
 )
 
 // Enum value maps for StartupFailureCause.
@@ -91,11 +97,13 @@ var (
 		0: "STARTUP_FAILURE_CAUSE_UNSPECIFIED",
 		1: "STARTUP_FAILURE_CAUSE_RUNTIME_EXIT",
 		2: "STARTUP_FAILURE_CAUSE_TIMEOUT",
+		3: "STARTUP_FAILURE_CAUSE_INSTANCE_LOST",
 	}
 	StartupFailureCause_value = map[string]int32{
-		"STARTUP_FAILURE_CAUSE_UNSPECIFIED":  0,
-		"STARTUP_FAILURE_CAUSE_RUNTIME_EXIT": 1,
-		"STARTUP_FAILURE_CAUSE_TIMEOUT":      2,
+		"STARTUP_FAILURE_CAUSE_UNSPECIFIED":   0,
+		"STARTUP_FAILURE_CAUSE_RUNTIME_EXIT":  1,
+		"STARTUP_FAILURE_CAUSE_TIMEOUT":       2,
+		"STARTUP_FAILURE_CAUSE_INSTANCE_LOST": 3,
 	}
 )
 
@@ -1132,15 +1140,17 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\bevidence\x18\x03 \x01(\fR\bevidence\"N\n" +
 	"\x16AssignmentReportResult\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1a\n" +
-	"\brecorded\x18\x02 \x01(\bR\brecorded*\x89\x01\n" +
+	"\brecorded\x18\x02 \x01(\bR\brecorded*\xb2\x01\n" +
 	"\x13ProcessFailureCause\x12%\n" +
 	"!PROCESS_FAILURE_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT\x10\x01\x12#\n" +
-	"\x1fPROCESS_FAILURE_CAUSE_UNHEALTHY\x10\x02*\x87\x01\n" +
+	"\x1fPROCESS_FAILURE_CAUSE_UNHEALTHY\x10\x02\x12'\n" +
+	"#PROCESS_FAILURE_CAUSE_INSTANCE_LOST\x10\x03*\xb0\x01\n" +
 	"\x13StartupFailureCause\x12%\n" +
 	"!STARTUP_FAILURE_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"STARTUP_FAILURE_CAUSE_RUNTIME_EXIT\x10\x01\x12!\n" +
-	"\x1dSTARTUP_FAILURE_CAUSE_TIMEOUT\x10\x022\xb4\x01\n" +
+	"\x1dSTARTUP_FAILURE_CAUSE_TIMEOUT\x10\x02\x12'\n" +
+	"#STARTUP_FAILURE_CAUSE_INSTANCE_LOST\x10\x032\xb4\x01\n" +
 	"\fAgentService\x12R\n" +
 	"\tHandshake\x12!.chmura.agent.v1.HandshakeRequest\x1a\".chmura.agent.v1.HandshakeResponse\x12P\n" +
 	"\aSession\x12\x1f.chmura.agent.v1.SessionRequest\x1a .chmura.agent.v1.SessionResponse(\x010\x01B3Z1github.com/daropotter/chmura/internal/api/agentv1b\x06proto3"

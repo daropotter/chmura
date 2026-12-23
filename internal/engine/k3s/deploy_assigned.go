@@ -19,7 +19,8 @@ type AssignedDeployStore interface {
 
 // RunAssignedDeploy creates the instance of an assigned generation, records its
 // first readiness or a verified startup failure, and then supervises the
-// process until it exits or its healthy rule fails, which it records as well.
+// process until it exits, its healthy rule fails or its instance is lost, which
+// it records as well.
 // Repeat it after an error. A process that already failed needs no work. One
 // that was already ready is acknowledged again, in case the control plane did
 // not finish the deploy, and its instance is never created anew.
@@ -37,6 +38,16 @@ func (s Supervisor) RunAssignedDeploy(ctx context.Context, store AssignedDeployS
 			return err
 		}
 	} else {
+		if err == nil {
+			// The process is bound, so a new instance could not take its place.
+			lost, err := s.lostTerminal(ctx, store, selection, process)
+			if err != nil {
+				return err
+			}
+			if lost != nil {
+				return store.RecordTerminal(ctx, *lost)
+			}
+		}
 		created, err := (Creator{Client: s.Resolver.Client}).EnsureAdmittedDeploy(ctx, store, selection)
 		if err != nil {
 			return err
@@ -47,6 +58,9 @@ func (s Supervisor) RunAssignedDeploy(ctx context.Context, store AssignedDeployS
 			return store.RecordTerminal(ctx, startup.observation)
 		}
 		if err != nil {
+			if _, unbound := store.GetProcess(ctx, selection.ProjectID, selection.SlotID, selection.GenerationID); errors.Is(unbound, state.ErrNotFound) {
+				return errors.Join(err, s.removeRejected(ctx, created.Identity))
+			}
 			return err
 		}
 	}
@@ -55,7 +69,8 @@ func (s Supervisor) RunAssignedDeploy(ctx context.Context, store AssignedDeployS
 
 // superviseAssigned watches a process that was ready. A gap in observation is
 // not a failure: it returns as an error, and the next call observes the process
-// again, so a failure during the gap is still found.
+// again, so a failure during the gap is still found. Only the runtime's own
+// answer that the instance is gone or stopped counts as a lost instance.
 func (s Supervisor) superviseAssigned(ctx context.Context, store AssignedDeployStore, selection state.DeployGenerationSelection, process state.Process) error {
 	instance, err := decodeProcessIdentity(process.Identity)
 	if err != nil {
@@ -73,7 +88,11 @@ func (s Supervisor) superviseAssigned(ctx context.Context, store AssignedDeployS
 	terminal, err := PrepareProcessTerminal(ProcessTerminalRequest{Process: process, Instance: instance, Plan: request.Plan,
 		Cause: outcome, IdempotencyKey: "assigned-terminal-v1", ObservedAt: time.Now().UTC()})
 	if errors.Is(err, ErrNoTerminalEvidence) && outcome != nil {
-		return outcome
+		lost, err := s.lostTerminal(ctx, store, selection, process)
+		if err != nil || lost == nil {
+			return errors.Join(outcome, err)
+		}
+		return store.RecordTerminal(ctx, *lost)
 	}
 	if err != nil {
 		return err

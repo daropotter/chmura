@@ -31,7 +31,7 @@ func (s *Store) CompleteDeploy(ctx context.Context, request state.DeployCompleti
 	if failure := request.Failure; failure != nil {
 		cause = failure.Terminal.Cause
 		if failure.Scope != selection.ProjectID || failure.SlotID != selection.SlotID || failure.GenerationID != selection.GenerationID ||
-			(cause != state.ProcessStartupTimeout && cause != state.ProcessExited) {
+			(cause != state.ProcessStartupTimeout && cause != state.ProcessExited && cause != state.InstanceLost) {
 			return state.Operation{}, false, state.ErrConflict
 		}
 		status = state.OperationFailed

@@ -327,15 +327,21 @@ func (s *assignedStore) RecordTerminal(ctx context.Context, failure state.Proces
 	occurred, evidence := timestamppb.New(failure.Terminal.OccurredAt), failure.Terminal.Evidence
 	if s.process != nil && s.process.EverReady {
 		cause := agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT
-		if failure.Terminal.Cause == state.ProcessUnhealthy {
+		switch failure.Terminal.Cause {
+		case state.ProcessUnhealthy:
 			cause = agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY
+		case state.InstanceLost:
+			cause = agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_INSTANCE_LOST
 		}
 		report.EverReady = true
 		report.ProcessFailure = &agentv1.ProcessFailure{Cause: cause, OccurredAt: occurred, Evidence: evidence}
 	} else {
 		cause := agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT
-		if failure.Terminal.Cause == state.ProcessStartupTimeout {
+		switch failure.Terminal.Cause {
+		case state.ProcessStartupTimeout:
 			cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT
+		case state.InstanceLost:
+			cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_INSTANCE_LOST
 		}
 		report.StartupFailure = &agentv1.StartupFailure{Cause: cause, OccurredAt: occurred, Evidence: evidence}
 	}

@@ -96,7 +96,7 @@ func TestRestartAssignedKeepsTheSlotOnItsNode(t *testing.T) {
 
 	// A restarted process that exits while starting is restarted again, unlike
 	// a deploy, and the history shows both failures.
-	run("op-2", false, state.ProcessExited)
+	run("op-2", false, state.InstanceLost)
 	if list := candidates(); len(list) != 1 || len(list[0].Failures) != 2 {
 		t.Fatalf("repeated failure: %+v", list)
 	}

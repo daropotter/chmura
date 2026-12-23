@@ -54,7 +54,7 @@ func processTerminalTime(request state.ProcessTerminalObservation) (string, erro
 	if strings.TrimSpace(request.Scope) == "" || strings.TrimSpace(request.SlotID) == "" || strings.TrimSpace(request.GenerationID) == "" ||
 		strings.TrimSpace(request.IdempotencyKey) == "" || len(request.Identity) == 0 || request.StartedAt.IsZero() ||
 		terminal.OccurredAt.IsZero() || terminal.OccurredAt.Before(request.StartedAt) || len(terminal.Evidence) == 0 ||
-		(terminal.Cause != state.ProcessExited && terminal.Cause != state.ProcessStartupTimeout && terminal.Cause != state.ProcessUnhealthy) {
+		(terminal.Cause != state.ProcessExited && terminal.Cause != state.ProcessStartupTimeout && terminal.Cause != state.ProcessUnhealthy && terminal.Cause != state.InstanceLost) {
 		return "", errors.New("process terminal requires scope, slot, generation, key, exact process/start and valid cause, time and evidence")
 	}
 	occurred, err := terminal.OccurredAt.UTC().MarshalText()
