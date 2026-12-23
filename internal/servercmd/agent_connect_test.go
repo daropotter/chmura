@@ -23,6 +23,7 @@ import (
 // that joined it through chmura-agent join.
 type enrolledAgentFixture struct {
 	serverCert, agentAddress, identityDir, nodeID, statePath string
+	serveArgs                                                []string
 	declaration                                              state.ClusterDeclaration
 	stopServer                                               context.CancelFunc
 	serverDone                                               <-chan int
@@ -33,8 +34,9 @@ func enrollAgent(t *testing.T) enrolledAgentFixture {
 	statePath, token, declaration := prepareNodeJoin(t)
 	caCert, caKey, _ := writeNodeCAFixture(t)
 	cert, key, _ := commandTLSFixture(t)
-	endpoint, agentAddress, stop, done := runAgentListenerServer(t, append(stateServeArgs(cert, key, statePath),
-		"--node-ca-cert", caCert, "--node-ca-key", caKey, "--agent-listen", "127.0.0.1:0"))
+	serveArgs := append(stateServeArgs(cert, key, statePath),
+		"--node-ca-cert", caCert, "--node-ca-key", caKey, "--agent-listen", "127.0.0.1:0")
+	endpoint, agentAddress, stop, done := runAgentListenerServer(t, serveArgs)
 	dir := t.TempDir()
 	tokenPath, identityDir := filepath.Join(dir, "token"), filepath.Join(dir, "identity")
 	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
@@ -48,7 +50,7 @@ func enrollAgent(t *testing.T) enrolledAgentFixture {
 	if err := os.Remove(tokenPath); err != nil {
 		t.Fatal(err)
 	}
-	return enrolledAgentFixture{statePath: statePath, serverCert: cert, agentAddress: agentAddress, identityDir: identityDir,
+	return enrolledAgentFixture{statePath: statePath, serveArgs: serveArgs, serverCert: cert, agentAddress: agentAddress, identityDir: identityDir,
 		nodeID: strings.TrimSpace(out.String()), declaration: declaration, stopServer: stop, serverDone: done}
 }
 

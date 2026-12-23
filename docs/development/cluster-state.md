@@ -170,8 +170,9 @@ consumes no version.
 `Store.ListNodeAssignments` returns a node's current assignments in version
 order. An assignment stops being current as soon as its slot admits a newer
 generation. The record is desired state only. Agent sessions deliver it, as
-described under [Desired state delivery](#desired-state-delivery). Nothing
-creates assignments yet.
+described under [Desired state delivery](#desired-state-delivery). The deploy worker creates
+assignments when its configuration
+[names an agent node](deploy-acceptance.md#serve-a-configured-single-project).
 
 ### HTTPS node join
 
