@@ -30,7 +30,7 @@ func (s *Store) ListDeployWork(ctx context.Context, startKey string) ([]state.De
 		LEFT JOIN generations g ON g.scope = o.scope AND g.operation_id = o.id AND g.key_hash GLOB ?
 		WHERE s.key_hash = ? || o.id AND r.key_hash = s.key_hash AND `+deploySelectionIsCurrent+`
 		AND (o.status = 'pending' OR (o.status = 'running' AND u.expected_version = o.version - 1))
-		AND NOT EXISTS (SELECT 1 FROM generations newer WHERE newer.scope = g.scope AND newer.slot_id = g.slot_id AND newer.version > g.version)
+		AND NOT `+generationIsReplaced+`
 		ORDER BY o.id`, key, deployGenerationKeyPrefix+"*", deployRecordKeyPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("list deploy work: %w", err)

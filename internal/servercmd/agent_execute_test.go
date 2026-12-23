@@ -79,11 +79,28 @@ func (r *nodeRuntime) loseStatus() {
 	}
 }
 
-// crash ends the process of every running instance.
-func (r *nodeRuntime) crash() {
+// running lists the images of the instances whose process runs.
+func (r *nodeRuntime) running() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var images []string
+	for _, pod := range r.pods {
+		if len(pod.Status.ContainerStatuses) == 1 && pod.Status.ContainerStatuses[0].State.Running != nil && pod.DeletionTimestamp == nil {
+			images = append(images, pod.Spec.Containers[0].Image)
+		}
+	}
+	slices.Sort(images)
+	return images
+}
+
+// crash ends the process of every running instance, or only of one image.
+func (r *nodeRuntime) crash(image ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for name, stored := range r.pods {
+		if len(image) > 0 && !slices.Contains(image, stored.Spec.Containers[0].Image) {
+			continue
+		}
 		pod := stored.DeepCopy()
 		container := &pod.Status.ContainerStatuses[0]
 		if container.State.Running == nil {

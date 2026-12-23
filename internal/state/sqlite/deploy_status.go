@@ -18,7 +18,8 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 	var failure []byte
 	err := s.db.QueryRowContext(ctx, `SELECT p.id, COALESCE(r.id, ''), COALESCE(s.version, 0),
 		COALESCE(o.id, ''), COALESCE(o.kind, ''), COALESCE(o.status, ''), COALESCE(o.version, 0),
-		h.ever_ready, COALESCE(t.cause, ''), COALESCE(g.version - d.version, 0), `+deployFailureResult+` `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
+		h.ever_ready, COALESCE(t.cause, ''), (SELECT count(*) FROM generations run
+			WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.origin_version AND run.version > d.version), `+deployFailureResult+` `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
 		Scan(&status.ProjectID, &status.RevisionID, &status.RevisionVersion, &status.Operation.ID, &status.Operation.Kind,
 			&status.Operation.Status, &status.Operation.Version, &ready, &terminal, &status.Restarts, &failure)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,9 +47,7 @@ const projectDeployRows = `FROM projects p
 	LEFT JOIN operations o ON o.scope = p.id AND o.id = s.operation_id AND o.kind = 'deploy' AND r.id IS NOT NULL
 	LEFT JOIN generations d ON d.scope = p.id AND d.operation_id = o.id AND d.key_hash GLOB ?
 	LEFT JOIN generations g ON g.scope = d.scope AND g.slot_id = d.slot_id AND g.version = (
-		SELECT MAX(run.version) FROM generations run WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.version >= d.version
-			AND NOT EXISTS (SELECT 1 FROM generations other WHERE other.scope = d.scope AND other.slot_id = d.slot_id
-				AND other.version > d.version AND other.version <= run.version AND other.key_hash NOT GLOB '` + restartKeyPrefix + `*'))
+		SELECT MAX(run.version) FROM generations run WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.origin_version)
 	LEFT JOIN generation_processes h ON h.scope = g.scope AND h.slot_id = g.slot_id AND h.generation_id = g.id
 	LEFT JOIN process_terminals t ON t.scope = h.scope AND t.slot_id = h.slot_id AND t.generation_id = h.generation_id
 	WHERE p.space_id = ? AND p.id = ?`
@@ -59,7 +58,7 @@ func (s *Store) GetProjectLogProcess(ctx context.Context, spaceID, projectID str
 	process, err := scanProcess(s.db.QueryRowContext(ctx, `SELECT h.scope, h.slot_id, h.generation_id, h.identity, h.started_at,
 		h.ever_ready, t.cause, t.occurred_at, t.evidence `+projectDeployRows+`
 		AND h.generation_id IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM generations newer WHERE newer.scope = g.scope AND newer.slot_id = g.slot_id AND newer.version > g.version)`,
+		AND NOT `+generationIsReplaced,
 		deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.Process{}, state.ErrNotFound

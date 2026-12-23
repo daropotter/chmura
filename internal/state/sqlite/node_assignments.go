@@ -49,8 +49,7 @@ func (s *Store) assignGeneration(ctx context.Context, request state.AssignGenera
 		return state.NodeAssignment{}, false, fmt.Errorf("read node assignment: %w", err)
 	}
 	var sameCluster, current bool
-	err = tx.QueryRowContext(ctx, `SELECT n.cluster_id = s.cluster_id,
-			NOT EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version)
+	err = tx.QueryRowContext(ctx, `SELECT n.cluster_id = s.cluster_id, NOT `+generationIsReplaced+`
 		FROM generations g JOIN projects p ON p.id = g.scope JOIN spaces s ON s.id = p.space_id JOIN nodes n ON n.id = ?
 		WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?`,
 		request.NodeID, request.Scope, request.SlotID, request.GenerationID).Scan(&sameCluster, &current)
@@ -91,42 +90,55 @@ func (s *Store) GetNodeAssignment(ctx context.Context, nodeID string, version in
 	return assignment, nil
 }
 
+// These conditions describe a generation g of a slot. A version is a deploy's
+// generation with all its restarts: they share origin_version. Versions follow
+// each other by origin_version, and the runs of one version by version. A later
+// run of an earlier version therefore never replaces a later version.
 const (
-	generationIsReplaced = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version)`
+	// A newer version, or a restart of the same one, took over.
+	generationIsReplaced = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
+		AND (later.origin_version > g.origin_version OR later.origin_version = g.origin_version AND later.version > g.version))`
+	generationIsRestarted = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
+		AND later.origin_version = g.origin_version AND later.version > g.version)`
+	versionWasReady = `EXISTS (SELECT 1 FROM generations run JOIN generation_processes p ON p.scope = run.scope AND p.slot_id = run.slot_id AND p.generation_id = run.id
+		WHERE run.scope = g.scope AND run.slot_id = g.slot_id AND run.origin_version = g.origin_version AND p.ever_ready = 1)`
+	newerVersionExists = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
+		AND later.origin_version > g.origin_version)`
+	newerVersionWasReady = `EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
+		WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.origin_version > g.origin_version AND p.ever_ready = 1)`
+	generationIsCanceled = `EXISTS (SELECT 1 FROM operations o WHERE o.id = g.operation_id AND o.status = 'canceled')`
 	generationFailed     = `EXISTS (SELECT 1 FROM process_terminals t JOIN generation_processes p USING (scope, slot_id, generation_id)
 		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
 	generationTimedOut = `EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
 		AND t.cause = 'startup-timeout')`
-	generationIsRestarted = `EXISTS (SELECT 1 FROM generations next WHERE next.scope = g.scope AND next.slot_id = g.slot_id
-		AND next.version = g.version + 1 AND next.key_hash GLOB '` + restartKeyPrefix + `*')`
 	// A restart runs in the same slot, so it waits until the failed instance is gone.
-	generationWaitsForSlot = `(g.key_hash GLOB '` + restartKeyPrefix + `*' AND EXISTS (SELECT 1 FROM generations failed
-		JOIN node_assignments f ON f.scope = failed.scope AND f.slot_id = failed.slot_id AND f.generation_id = failed.id
-		WHERE failed.scope = g.scope AND failed.slot_id = g.slot_id AND failed.version = g.version - 1 AND f.stopped_at IS NULL))`
-	// A slot keeps its newest generation and the newest one that became ready.
-	// Every other generation must stop, and so must a failed one that is being
-	// restarted and one that still runs after its startup deadline. A newest generation that exited stays until it is
-	// replaced, because its logs explain the failure. This never reverts: a
-	// replaced generation can no longer record readiness.
-	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + ` OR (` + generationIsReplaced + ` AND (
-		NOT EXISTS (SELECT 1 FROM generation_processes p WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 1)
-		OR EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
-			WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version AND p.ever_ready = 1))))`
+	generationWaitsForSlot = `EXISTS (SELECT 1 FROM generations earlier
+		JOIN node_assignments e ON e.scope = earlier.scope AND e.slot_id = earlier.slot_id AND e.generation_id = earlier.id
+		WHERE earlier.scope = g.scope AND earlier.slot_id = g.slot_id AND earlier.origin_version = g.origin_version
+		AND earlier.version < g.version AND e.stopped_at IS NULL)`
+	// A slot keeps its newest version and the newest one that was ever ready, so
+	// a version that works is given up only for one that works. A version stops
+	// earlier when its deploy was canceled before it was ready. Of one version
+	// only the latest run stays, and none that missed its startup deadline. A
+	// newest version that exited stays until it is replaced, because its logs
+	// explain the failure. This never reverts: a version that must stop can no
+	// longer record readiness.
+	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + ` OR ` + newerVersionWasReady + `
+		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)))`
 )
 
-// ListNodeAssignments returns the assignments a node must run, in version
-// order. An assignment leaves the list when its slot admits a newer generation,
-// even before that generation is assigned, or when it failed to start. A restart
-// joins the list once the instance it replaces is gone. An unlisted
-// process may still have to run; see ListNodeRetirements.
+// ListNodeAssignments returns the assignments a node must run and supervise, in
+// version order. During an update and after a failed one that includes the last
+// version that worked. An assignment leaves the list when it must stop or when
+// it failed to start. A restart joins the list once the instance it replaces is
+// gone.
 func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
-	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationIsReplaced+` AND NOT `+generationFailed+` AND NOT `+generationWaitsForSlot)
+	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationMustStop+` AND NOT `+generationFailed+` AND NOT `+generationWaitsForSlot)
 }
 
 // ListNodeRetirements returns the assignments whose process a node must stop,
-// in version order, until RecordNodeRetirement confirms each. A replaced
-// generation that became ready stays out of both lists while no newer one is
-// ready, so it keeps running during an update and after a failed one.
+// in version order, until RecordNodeRetirement confirms each. A version that
+// failed to start and may keep its logs is in neither list.
 func (s *Store) ListNodeRetirements(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
 	return s.listNodeAssignments(ctx, nodeID, `a.stopped_at IS NULL AND `+generationMustStop)
 }

@@ -67,7 +67,7 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 				return state.Generation{}, false, err
 			}
 		}
-		head, err := scanGeneration(tx.QueryRowContext(ctx, currentGenerationQuery, request.Scope, request.SlotID))
+		head, err := scanGeneration(tx.QueryRowContext(ctx, desiredGenerationQuery, request.Scope, request.SlotID))
 		if err != nil {
 			return state.Generation{}, false, fmt.Errorf("read current generation: %w", err)
 		}
@@ -119,9 +119,10 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 			return state.Generation{}, false, err
 		}
 	}
-	generation, err := scanGeneration(tx.QueryRowContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING `+generationColumns,
-		request.Scope, request.SlotID, request.ID, request.OperationID, keyHash, request.ExpectedVersion+1, request.Intent))
+	generation, err := scanGeneration(tx.QueryRowContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent, origin_version)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE((SELECT origin_version FROM generations WHERE scope = ?1 AND slot_id = ?2 AND id = ?8), ?6))
+		ON CONFLICT DO NOTHING RETURNING `+generationColumns,
+		request.Scope, request.SlotID, request.ID, request.OperationID, keyHash, request.ExpectedVersion+1, request.Intent, restartPrevious))
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.Generation{}, false, state.ErrConflict
 	}
@@ -146,6 +147,10 @@ func (s *Store) GetGeneration(ctx context.Context, scope, slot, id string) (stat
 
 const generationColumns = "scope, slot_id, id, operation_id, version, intent"
 const currentGenerationQuery = `SELECT ` + generationColumns + ` FROM generations WHERE scope = ? AND slot_id = ? ORDER BY version DESC LIMIT 1`
+
+// desiredGenerationQuery reads the generation that nothing replaced. It differs
+// from the latest one after an earlier version restarted during an update.
+const desiredGenerationQuery = `SELECT ` + generationColumns + ` FROM generations WHERE scope = ? AND slot_id = ? ORDER BY origin_version DESC, version DESC LIMIT 1`
 
 func scanGeneration(row *sql.Row) (state.Generation, error) {
 	var generation state.Generation

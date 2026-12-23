@@ -14,7 +14,7 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
-// RecordProcessTerminal permanently closes a bound current generation. The
+// RecordProcessTerminal permanently closes a bound generation that is current or that its node must still run. The
 // first decision wins; only its exact key/facts may replay, even after a newer
 // generation is admitted. The boolean reports a new terminal record/receipt.
 // This is retained evidence, never worker ownership or restart permission.
@@ -96,7 +96,12 @@ func recordProcessTerminalInTx(ctx context.Context, tx *sql.Tx, request state.Pr
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read terminal slot head: %w", err)
 	}
-	if head.ID != request.GenerationID || (terminal.Cause == state.ProcessStartupTimeout && process.EverReady) ||
+	if head.ID != request.GenerationID {
+		if err := checkKeptGeneration(ctx, tx, request.Scope, request.SlotID, request.GenerationID); err != nil {
+			return state.Process{}, false, err
+		}
+	}
+	if (terminal.Cause == state.ProcessStartupTimeout && process.EverReady) ||
 		(terminal.Cause == state.ProcessUnhealthy && !process.EverReady) {
 		return state.Process{}, false, state.ErrConflict
 	}

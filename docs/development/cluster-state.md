@@ -168,19 +168,27 @@ unknown node or generation returns `state.ErrNotFound`. A rejected request
 consumes no version.
 
 `Store.ListNodeAssignments` returns the assignments a node must run, in version
-order. An assignment leaves this list as soon as its slot admits a newer
-generation, or when it failed to start. The record is desired state only. Agent sessions deliver it, as
+order. An assignment leaves this list when it must stop, as described below, or
+when it failed to start. The record is desired state only. Agent sessions deliver it, as
 described under [Desired state delivery](#desired-state-delivery). The deploy worker creates
 assignments when its configuration
 [names an agent node](deploy-acceptance.md#serve-a-configured-single-project).
 
 ### Retirement of replaced generations
 
-A slot keeps two generations at most: the newest one and the newest one that
-became ready. During an update both run, which is the `surge` replacement mode.
-After a failed update the earlier version keeps running. A new version that
-missed its startup deadline must stop. One that exited has nothing to stop, so
-its Pod stays for its logs until the next deployment.
+A version is a deploy's generation together with all its restarts. Schema
+version 20 records this as `origin_version`, the slot version of the deploy.
+
+A slot keeps two versions at most: the newest one and the newest one that was
+ever ready. During an update both run, which is the `surge` replacement mode.
+The node supervises both, and either is restarted when it fails. After a failed
+update the earlier version keeps running, or its pending restart continues. It
+is given up only when a newer version becomes ready.
+
+A new version that missed its startup deadline must stop, and so must one whose
+deploy was canceled before it was ready. One that exited has nothing to stop,
+so its Pod stays for its logs until the next deployment. `chmura status` and
+`chmura logs` describe the newest deploy, also when an earlier version serves.
 
 `Store.ListNodeRetirements` returns a node's other assignments, whose processes
 must stop. Once a generation is on this list it never leaves it for another
@@ -309,8 +317,7 @@ agent saves no work on disk, so after a restart it needs the server.
 For each retirement the agent deletes the instance, with its graceful shutdown
 period, and reports once it is gone. It deletes only an instance that matches
 the admitted intent. This also covers an instance that the server never heard
-about. Work that is in neither list is no longer supervised, but its process
-keeps running until the server retires it.
+about. The assignments of one slot run side by side.
 
 After first readiness the agent supervises the process. It reports when the
 process exits, with any exit code, when its `healthy` rule fails, and when its
@@ -355,8 +362,6 @@ failures are not restarted:
 
 - A deploy that never became ready. It has failed.
 - A process that missed its `startup-timeout`, also after a restart.
-- An earlier version that keeps serving after a failed update. It is not
-  supervised, because it is no longer the newest version of its slot.
 
 ### Assignment reports
 

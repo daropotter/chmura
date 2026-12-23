@@ -20,6 +20,7 @@ var ErrDeployImageDigestRequired = errors.New("deployment requires an image decl
 type DeployWorkerStore interface {
 	k3s.DeployOwnerStore
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
+	GetGeneration(context.Context, string, string, string) (state.Generation, error)
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
 	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
 	AssignGeneration(context.Context, state.AssignGenerationRequest) (state.NodeAssignment, bool, error)
@@ -179,16 +180,20 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 // it must be assigned as well, even if the server itself started it earlier.
 func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.DeployOwnerRequest) error {
 	project := request.Start.ProjectID
+	admitted, err := w.Store.GetGeneration(ctx, project, request.SlotID, request.GenerationID)
+	if err == nil {
+		request.ReplacedVersion = admitted.Version - 1
+		return nil
+	}
+	if !errors.Is(err, state.ErrNotFound) {
+		return fmt.Errorf("read the admitted version: %w", err)
+	}
 	head, err := w.Store.CurrentGeneration(ctx, project, request.SlotID)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read the version to replace: %w", err)
-	}
-	if head.ID == request.GenerationID {
-		request.ReplacedVersion = head.Version - 1
-		return nil
 	}
 	request.ReplacedVersion = head.Version
 	_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: project,
