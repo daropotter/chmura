@@ -28,9 +28,18 @@ type nodeWork struct {
 
 	mu      sync.Mutex
 	started map[int64]context.CancelFunc
+	runs    map[int64]<-chan struct{}   // closed when the version's run ends
 	slots   map[[2]string]chan struct{} // closed when the slot's latest run ends
+	retired map[int64]*retirement
 	reports []*pendingReport
 	wake    chan struct{}
+}
+
+// retirement tracks one version whose process must stop. Its report has no
+// answer: the server drops the version from the desired state instead.
+type retirement struct {
+	gone    bool
+	session int // the session that last carried the report
 }
 
 type pendingReport struct {
@@ -41,11 +50,13 @@ type pendingReport struct {
 
 func newNodeWork(ctx context.Context, supervisor *k3s.Supervisor, diagnostics io.Writer) *nodeWork {
 	return &nodeWork{ctx: ctx, supervisor: supervisor, diagnostics: diagnostics,
-		started: make(map[int64]context.CancelFunc), slots: make(map[[2]string]chan struct{}), wake: make(chan struct{}, 1)}
+		started: make(map[int64]context.CancelFunc), runs: make(map[int64]<-chan struct{}),
+		slots: make(map[[2]string]chan struct{}), retired: make(map[int64]*retirement), wake: make(chan struct{}, 1)}
 }
 
-// apply starts newly assigned work and stops supervising work that is no
-// longer assigned. It does not stop the process of withdrawn work.
+// apply starts newly assigned work, stops supervising work that is no longer
+// assigned, and stops the processes of retired versions. A process that is in
+// neither list keeps running: it serves until its successor is ready.
 func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -72,7 +83,7 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 		}
 		slot := [2]string{assignment.GetProjectId(), assignment.GetSlotId()}
 		previous, done := w.slots[slot], make(chan struct{})
-		w.slots[slot] = done
+		w.slots[slot], w.runs[assignment.GetVersion()] = done, done
 		w.running.Go(func() {
 			defer close(done)
 			if previous != nil {
@@ -80,6 +91,31 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 			}
 			w.run(ctx, assignment)
 		})
+	}
+	retiring := make(map[int64]bool)
+	for _, assignment := range desired.GetRetirements() {
+		version := assignment.GetVersion()
+		retiring[version] = true
+		if w.retired[version] != nil {
+			continue
+		}
+		w.retired[version] = &retirement{}
+		if w.supervisor == nil {
+			waiting++
+			continue
+		}
+		finished := w.runs[version]
+		w.running.Go(func() {
+			if finished != nil {
+				<-finished
+			}
+			w.retire(assignment)
+		})
+	}
+	for version, entry := range w.retired {
+		if entry.gone && !retiring[version] {
+			delete(w.retired, version)
+		}
 	}
 	if waiting > 0 {
 		fmt.Fprintf(w.diagnostics, "%d assignments are not running: start the agent with --kubeconfig to run them.\n", waiting)
@@ -112,16 +148,72 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 	}
 }
 
+// retire deletes the instance of one retired version and reports once it is
+// gone. It repeats until then, so it survives an unreachable k3s API.
+func (w *nodeWork) retire(assignment *agentv1.Assignment) {
+	generation := assignedGeneration(assignment)
+	retirer := k3s.Retirer{Client: w.supervisor.Resolver.Client}
+	// A creation request that was canceled on this side can still take effect,
+	// so one look does not prove that a never observed instance is absent.
+	confirmed := assignment.GetRecordedProcess() != nil
+	var last string
+	for {
+		result, err := retirer.EnsureDeploy(w.ctx, generation)
+		if w.ctx.Err() != nil {
+			return
+		}
+		if err == nil && result.Absent {
+			if confirmed {
+				break
+			}
+			confirmed = true
+		}
+		if err != nil && err.Error() != last {
+			last = err.Error()
+			fmt.Fprintf(w.diagnostics, "Stopping an earlier version of %s in project %s is retrying: %v.\n", generation.SlotID, generation.Scope, err)
+		}
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-time.After(workRetryInterval):
+		}
+	}
+	w.mu.Lock()
+	w.retired[assignment.GetVersion()].gone = true
+	w.mu.Unlock()
+	w.signal()
+}
+
+// unsentRetirements returns the stopped versions that the given session has
+// not reported yet.
+func (w *nodeWork) unsentRetirements(session int) []int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var versions []int64
+	for version, entry := range w.retired {
+		if entry.gone && entry.session != session {
+			entry.session = session
+			versions = append(versions, version)
+		}
+	}
+	return versions
+}
+
+// signal tells the current session that a report is waiting.
+func (w *nodeWork) signal() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
 // queue hands a report to the current or next session, after the earlier ones.
 func (w *nodeWork) queue(report *agentv1.AssignmentReport) *pendingReport {
 	pending := &pendingReport{report: report, answer: make(chan bool, 1)}
 	w.mu.Lock()
 	w.reports = append(w.reports, pending)
 	w.mu.Unlock()
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
+	w.signal()
 	return pending
 }
 
@@ -179,11 +271,13 @@ type assignedStore struct {
 	process    *state.Process
 }
 
+func assignedGeneration(assignment *agentv1.Assignment) state.Generation {
+	return state.Generation{Scope: assignment.GetProjectId(), SlotID: assignment.GetSlotId(), ID: assignment.GetGenerationId(),
+		OperationID: assignment.GetOperationId(), Version: 1, Intent: assignment.GetIntent()}
+}
+
 func newAssignedStore(work *nodeWork, assignment *agentv1.Assignment) *assignedStore {
-	store := &assignedStore{work: work, version: assignment.GetVersion(), generation: state.Generation{
-		Scope: assignment.GetProjectId(), SlotID: assignment.GetSlotId(), ID: assignment.GetGenerationId(),
-		OperationID: assignment.GetOperationId(), Version: 1, Intent: assignment.GetIntent(),
-	}}
+	store := &assignedStore{work: work, version: assignment.GetVersion(), generation: assignedGeneration(assignment)}
 	if recorded := assignment.GetRecordedProcess(); recorded != nil {
 		store.process = store.newProcess(recorded.GetIdentity(), recorded.GetStartedAt().AsTime(), recorded.GetEverReady())
 		if recorded.GetFailed() {

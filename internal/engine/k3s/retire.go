@@ -9,6 +9,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+
+	"github.com/daropotter/chmura/internal/state"
 )
 
 // RetirementResult distinguishes confirmed absence from an accepted/pending
@@ -37,11 +39,16 @@ func (r Retirer) Ensure(ctx context.Context, request InstanceRequest, ref Instan
 	if pod == nil {
 		return RetirementResult{Absent: true}, nil
 	}
+	return r.delete(ctx, pod)
+}
+
+// delete requests graceful deletion of one verified Pod snapshot.
+func (r Retirer) delete(ctx context.Context, pod *corev1.Pod) (RetirementResult, error) {
 	if pod.DeletionTimestamp != nil {
 		return RetirementResult{}, nil
 	}
 	uid, version := pod.UID, pod.ResourceVersion
-	err = r.Client.Pods(ref.Namespace).Delete(ctx, ref.PodName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
+	err := r.Client.Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
 	if cause := ctx.Err(); cause != nil {
 		return RetirementResult{}, cause
 	}
@@ -52,6 +59,44 @@ func (r Retirer) Ensure(ctx context.Context, request InstanceRequest, ref Instan
 		return RetirementResult{}, fmt.Errorf("retire instance: %w", err)
 	}
 	return RetirementResult{}, nil
+}
+
+// EnsureDeploy retires the instance of a replaced deploy generation, also when
+// no process of it was ever recorded. The admitted intent identifies the Pod:
+// its name, creation key, fingerprint and spec must all match. Repeat it until
+// Absent; it deletes only the exact Pod it has just verified.
+func (r Retirer) EnsureDeploy(ctx context.Context, generation state.Generation) (RetirementResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RetirementResult{}, err
+	}
+	if r.Client == nil {
+		return RetirementResult{}, errors.New("instance retirement requires an explicit client")
+	}
+	request, err := decodeDeployGeneration(generation)
+	if err != nil {
+		return RetirementResult{}, err
+	}
+	desired, err := PrepareInstance(request)
+	if err != nil {
+		return RetirementResult{}, err
+	}
+	pod, err := r.Client.Pods(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
+	if cause := ctx.Err(); cause != nil {
+		return RetirementResult{}, cause
+	}
+	if apierrors.IsNotFound(err) {
+		return RetirementResult{Absent: true}, nil
+	}
+	if err != nil {
+		return RetirementResult{}, fmt.Errorf("read retiring instance: %w", err)
+	}
+	if _, err := creationResult(desired, pod, false); err != nil {
+		return RetirementResult{}, err
+	}
+	if pod.ResourceVersion == "" {
+		return RetirementResult{}, ErrInstanceUnavailable
+	}
+	return r.delete(ctx, pod)
 }
 
 // snapshot performs only a read and generation/intent validation. Nil means

@@ -65,6 +65,10 @@ func LoadDeployInstanceRequest(ctx context.Context, store deployGenerationReader
 		generation.OperationID != selection.OperationID || generation.Version != 1 {
 		return InstanceRequest{}, state.ErrConflict
 	}
+	return decodeDeployGeneration(generation)
+}
+
+func decodeDeployGeneration(generation state.Generation) (InstanceRequest, error) {
 	var intent deployGenerationIntent
 	if err := yaml.UnmarshalWithOptions(generation.Intent, &intent, yaml.DisallowUnknownField()); err != nil || intent.Version != 1 || intent.Engine != "k3s" {
 		return InstanceRequest{}, fmt.Errorf("invalid deploy generation intent: %w", state.ErrConflict)

@@ -13,14 +13,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kubescheme "k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/daropotter/chmura/internal/agentcmd"
@@ -30,20 +33,42 @@ import (
 	"github.com/daropotter/chmura/internal/state/sqlite"
 )
 
-// nodeRuntime is a Kubernetes API that runs every created pod at once.
+// nodeRuntime is a Kubernetes API that runs every created pod at once and
+// removes a deleted pod after a short shutdown.
 type nodeRuntime struct {
 	kubeconfig string
 	creates    atomic.Int32
 	exits      atomic.Bool
-	pod        atomic.Pointer[corev1.Pod]
+	mu         sync.Mutex
+	pods       map[string]*corev1.Pod
 	onCreate   func() // runs before a created pod is returned
+}
+
+func (r *nodeRuntime) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.pods)
+}
+
+func (r *nodeRuntime) forgetAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.pods)
 }
 
 func newNodeRuntime(t *testing.T) *nodeRuntime {
 	t.Helper()
-	runtime := &nodeRuntime{}
+	runtime := &nodeRuntime{pods: make(map[string]*corev1.Pod)}
+	fail := func(w http.ResponseWriter, code int, reason metav1.StatusReason) {
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+			Status: metav1.StatusFailure, Code: int32(code), Reason: reason})
+	}
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		runtime.mu.Lock()
+		stored := runtime.pods[path.Base(r.URL.Path)].DeepCopy()
+		runtime.mu.Unlock()
 		switch {
 		case r.Method == http.MethodPost:
 			body, err := io.ReadAll(r.Body)
@@ -56,16 +81,16 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if existing := runtime.pod.Load(); existing != nil && existing.Name == pod.Name {
-				w.WriteHeader(http.StatusConflict)
-				_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
-					Status: metav1.StatusFailure, Code: http.StatusConflict, Reason: metav1.StatusReasonAlreadyExists})
+			runtime.mu.Lock()
+			existing := runtime.pods[pod.Name]
+			runtime.mu.Unlock()
+			if existing != nil {
+				fail(w, http.StatusConflict, metav1.StatusReasonAlreadyExists)
 				return
 			}
-			runtime.creates.Add(1)
-			pod.UID, pod.ResourceVersion = "pod-uid", "1"
+			pod.UID, pod.ResourceVersion = types.UID(fmt.Sprintf("pod-uid-%d", runtime.creates.Add(1))), "1"
 			started := metav1.Now()
-			container := corev1.ContainerStatus{Name: pod.Spec.Containers[0].Name, ContainerID: "containerd://test",
+			container := corev1.ContainerStatus{Name: pod.Spec.Containers[0].Name, ContainerID: "containerd://" + string(pod.UID),
 				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}
 			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "127.0.0.1"}
 			if runtime.exits.Load() {
@@ -74,7 +99,9 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 					StartedAt: started, FinishedAt: started, ExitCode: 1, Reason: "Error"}}
 			}
 			pod.Status.ContainerStatuses = []corev1.ContainerStatus{container}
-			runtime.pod.Store(&pod)
+			runtime.mu.Lock()
+			runtime.pods[pod.Name] = pod.DeepCopy()
+			runtime.mu.Unlock()
 			if runtime.onCreate != nil {
 				runtime.onCreate()
 			}
@@ -83,8 +110,31 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 		case r.URL.Query().Get("watch") == "true":
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
-		case r.Method == http.MethodGet && runtime.pod.Load() != nil:
-			_ = json.NewEncoder(w).Encode(runtime.pod.Load())
+		case r.Method == http.MethodGet && stored != nil:
+			_ = json.NewEncoder(w).Encode(stored)
+		case r.Method == http.MethodGet || r.Method == http.MethodDelete && stored == nil:
+			fail(w, http.StatusNotFound, metav1.StatusReasonNotFound)
+		case r.Method == http.MethodDelete:
+			var options metav1.DeleteOptions
+			body, err := io.ReadAll(r.Body)
+			if err == nil {
+				_, _, err = kubescheme.Codecs.UniversalDeserializer().Decode(body, nil, &options)
+			}
+			if err != nil || options.Preconditions == nil ||
+				options.Preconditions.UID == nil || *options.Preconditions.UID != stored.UID {
+				t.Errorf("pod was deleted without naming its UID: %+v, %v", options, err)
+			}
+			now := metav1.Now()
+			stored.DeletionTimestamp = &now
+			runtime.mu.Lock()
+			runtime.pods[stored.Name] = stored
+			runtime.mu.Unlock()
+			time.AfterFunc(200*time.Millisecond, func() {
+				runtime.mu.Lock()
+				defer runtime.mu.Unlock()
+				delete(runtime.pods, stored.Name)
+			})
+			_ = json.NewEncoder(w).Encode(stored)
 		default:
 			t.Errorf("unexpected runtime request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -201,7 +251,7 @@ func TestAgentRunsItsAssignedDeployOnce(t *testing.T) {
 	awaitExit(t, done, 130, 5*time.Second, "canceled agent")
 
 	// The process is gone and the application is broken. A restarted agent must neither repeat nor revise a finished deploy.
-	runtime.pod.Store(nil)
+	runtime.forgetAll()
 	deploy.ready.Store(false)
 	_, _, done = startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
 	stillRunning(t, done, 1500*time.Millisecond, "restarted agent")
@@ -286,5 +336,90 @@ func TestAgentWithoutRuntimeAccessSaysThatWorkIsWaiting(t *testing.T) {
 	diagnostics.Reset()
 	if code := agentcmd.Execute(context.Background(), append(args, "--kubeconfig", filepath.Join(t.TempDir(), "missing")), &out, &diagnostics); code != 2 {
 		t.Fatalf("missing kubeconfig exited %d, want 2: %s", code, diagnostics.String())
+	}
+}
+
+// replaceVersion admits a newer generation of the web slot and returns a
+// function that records its first readiness.
+func (d *assignedDeploy) replaceVersion(t *testing.T) (becomeReady func()) {
+	t.Helper()
+	ctx := context.Background()
+	op, _, err := d.store.Accept(ctx, state.Submission{Scope: d.projectID, IdempotencyKey: "next", Kind: "restart", Intent: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.store.Update(ctx, state.OperationUpdate{Scope: d.projectID, OperationID: op.ID, IdempotencyKey: "start",
+		ExpectedVersion: op.Version, Status: state.OperationRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.store.AdmitGeneration(ctx, state.GenerationRequest{Scope: d.projectID, SlotID: "web/0", ID: "next",
+		OperationID: op.ID, IdempotencyKey: "next", ExpectedVersion: 1, Intent: []byte("next")}); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, _, err := d.store.RecordProcess(ctx, state.ProcessObservation{Scope: d.projectID, SlotID: "web/0", GenerationID: "next",
+			IdempotencyKey: "ready", Identity: []byte("next"), StartedAt: time.Now().UTC(), EverReady: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (d *assignedDeploy) awaitNoRetirements(t *testing.T, nodeID string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		retirements, err := d.store.ListNodeRetirements(context.Background(), nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(retirements) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent did not report %d stopped versions", len(retirements))
+		}
+	}
+}
+
+func TestAgentStopsAReplacedVersionOnlyAfterItsSuccessorIsReady(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	deploy.ready.Store(true)
+	_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	deploy.await(t, state.OperationSucceeded)
+	becomeReady := deploy.replaceVersion(t)
+	stillRunning(t, done, 2*time.Second, "agent during an update")
+	if runtime.count() != 1 {
+		t.Fatal("the agent stopped the serving version before its successor was ready")
+	}
+	// The agent may be down when the successor becomes ready.
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+	becomeReady()
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	deploy.awaitNoRetirements(t, fixture.nodeID)
+	if left := runtime.count(); left != 0 {
+		t.Fatalf("the agent reported a stopped version, but %d instances are left", left)
+	}
+}
+
+func TestAgentStopsAVersionThatNeverReportedItsProcess(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	proxy := newFaultProxy(t, fixture.agentAddress)
+	runtime.onCreate = proxy.cut
+	lines, _, _ := startAgentConnectLines(t, executorArgs(proxy.address, fixture, runtime)...)
+	awaitConnected(t, lines)
+	for deadline := time.Now().Add(10 * time.Second); runtime.count() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent created no instance")
+		}
+	}
+	deploy.replaceVersion(t)
+	proxy.mode.Store(proxyForward)
+	awaitConnected(t, lines)
+	deploy.awaitNoRetirements(t, fixture.nodeID)
+	if left := runtime.count(); left != 0 {
+		t.Fatalf("an instance unknown to the server was left running: %d", left)
 	}
 }

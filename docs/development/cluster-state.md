@@ -306,9 +306,12 @@ session. After a restart it continues from the process that the server
 recorded: it does not repeat a deploy that already became ready or failed. The
 agent saves no work on disk, so after a restart it needs the server.
 
-The agent does not act on retirements yet. When an assignment is withdrawn, it stops working on it but does not
-stop its process. After first readiness the agent does not watch the process.
-Both are later work.
+For each retirement the agent deletes the instance, with its graceful shutdown
+period, and reports once it is gone. It deletes only an instance that matches
+the admitted intent. This also covers an instance that the server never heard
+about. Work that is in neither list is no longer supervised, but its process
+keeps running until the server retires it. After first readiness the agent does
+not watch the process. That is later work.
 
 ### Assignment reports
 
