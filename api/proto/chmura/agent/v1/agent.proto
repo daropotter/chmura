@@ -9,6 +9,9 @@ option go_package = "github.com/daropotter/chmura/internal/api/agentv1";
 service AgentService {
   // Handshake confirms the authenticated node and returns its assignment.
   rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  // Session is the long-lived channel between one node and the control plane.
+  // Each direction carries one message kind per frame.
+  rpc Session(stream SessionRequest) returns (stream SessionResponse);
 }
 
 // HandshakeRequest carries facts the agent reports about itself.
@@ -26,3 +29,25 @@ message HandshakeResponse {
   // The declared location the node enrolled at.
   string location = 3;
 }
+
+// SessionRequest is one message from the agent.
+message SessionRequest {
+  oneof message {
+    // Shows that the agent is alive and can still reach the server.
+    Heartbeat heartbeat = 1;
+  }
+}
+
+// SessionResponse is one message from the server.
+message SessionResponse {
+  oneof message {
+    // Answers one heartbeat.
+    HeartbeatAck heartbeat_ack = 1;
+  }
+}
+
+// Heartbeat is sent by the agent at a regular interval.
+message Heartbeat {}
+
+// HeartbeatAck confirms that the server received a heartbeat.
+message HeartbeatAck {}
