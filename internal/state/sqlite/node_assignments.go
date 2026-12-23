@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/daropotter/chmura/internal/state"
 )
@@ -90,16 +91,44 @@ func (s *Store) GetNodeAssignment(ctx context.Context, nodeID string, version in
 	return assignment, nil
 }
 
-// ListNodeAssignments returns a node's current assignments in version order.
-// An assignment stops being current when its slot admits a newer generation,
-// even before that generation is assigned.
+const (
+	generationIsReplaced = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version)`
+	generationFailed     = `EXISTS (SELECT 1 FROM process_terminals t JOIN generation_processes p USING (scope, slot_id, generation_id)
+		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
+	generationTimedOut = `EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
+		AND t.cause = 'startup-timeout')`
+	// A slot keeps its newest generation and the newest one that became ready.
+	// Every other generation must stop, and so must one that still runs after
+	// its startup deadline. A newest generation that exited stays until it is
+	// replaced, because its logs explain the failure. This never reverts: a
+	// replaced generation can no longer record readiness.
+	generationMustStop = `(` + generationTimedOut + ` OR (` + generationIsReplaced + ` AND (
+		NOT EXISTS (SELECT 1 FROM generation_processes p WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 1)
+		OR EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
+			WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version AND p.ever_ready = 1))))`
+)
+
+// ListNodeAssignments returns the assignments a node must run, in version
+// order. An assignment leaves the list when its slot admits a newer generation,
+// even before that generation is assigned, or when it failed to start. Its
+// process may still have to run; see ListNodeRetirements.
 func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
+	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationIsReplaced+` AND NOT `+generationFailed)
+}
+
+// ListNodeRetirements returns the assignments whose process a node must stop,
+// in version order, until RecordNodeRetirement confirms each. A replaced
+// generation that became ready stays out of both lists while no newer one is
+// ready, so it keeps running during an update and after a failed one.
+func (s *Store) ListNodeRetirements(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
+	return s.listNodeAssignments(ctx, nodeID, `a.stopped_at IS NULL AND `+generationMustStop)
+}
+
+func (s *Store) listNodeAssignments(ctx context.Context, nodeID, condition string) ([]state.NodeAssignment, error) {
 	if _, err := s.GetNode(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, nodeAssignmentQuery+`WHERE a.node_id = ? AND NOT EXISTS (
-			SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version)
-		ORDER BY a.version`, nodeID)
+	rows, err := s.db.QueryContext(ctx, nodeAssignmentQuery+`WHERE a.node_id = ? AND `+condition+` ORDER BY a.version`, nodeID)
 	if err != nil {
 		return nil, fmt.Errorf("list node assignments: %w", err)
 	}
@@ -116,6 +145,33 @@ func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state
 		return nil, fmt.Errorf("list node assignments: %w", err)
 	}
 	return assignments, nil
+}
+
+// RecordNodeRetirement records that the process of a retired assignment no
+// longer exists on its node. Repeating it changes nothing. An assignment that
+// may still run conflicts.
+func (s *Store) RecordNodeRetirement(ctx context.Context, nodeID string, version int64) error {
+	stopped, err := time.Now().UTC().MarshalText()
+	if err != nil {
+		return fmt.Errorf("encode retirement time: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE node_assignments AS a SET stopped_at = COALESCE(a.stopped_at, ?)
+		FROM generations g WHERE g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id
+		AND a.node_id = ? AND a.version = ? AND `+generationMustStop, string(stopped), nodeID, version)
+	if err != nil {
+		return fmt.Errorf("record node retirement: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("confirm node retirement: %w", err)
+	}
+	if count == 1 {
+		return nil
+	}
+	if _, err := s.GetNodeAssignment(ctx, nodeID, version); err != nil {
+		return err
+	}
+	return state.ErrConflict
 }
 
 func scanNodeAssignment(row interface{ Scan(...any) error }) (state.NodeAssignment, error) {

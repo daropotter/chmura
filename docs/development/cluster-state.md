@@ -167,12 +167,26 @@ generation, and a node of another cluster return `state.ErrConflict`. An
 unknown node or generation returns `state.ErrNotFound`. A rejected request
 consumes no version.
 
-`Store.ListNodeAssignments` returns a node's current assignments in version
-order. An assignment stops being current as soon as its slot admits a newer
-generation. The record is desired state only. Agent sessions deliver it, as
+`Store.ListNodeAssignments` returns the assignments a node must run, in version
+order. An assignment leaves this list as soon as its slot admits a newer
+generation, or when it failed to start. The record is desired state only. Agent sessions deliver it, as
 described under [Desired state delivery](#desired-state-delivery). The deploy worker creates
 assignments when its configuration
 [names an agent node](deploy-acceptance.md#serve-a-configured-single-project).
+
+### Retirement of replaced generations
+
+A slot keeps two generations at most: the newest one and the newest one that
+became ready. During an update both run, which is the `surge` replacement mode.
+After a failed update the earlier version keeps running. A new version that
+missed its startup deadline must stop. One that exited has nothing to stop, so
+its Pod stays for its logs until the next deployment.
+
+`Store.ListNodeRetirements` returns a node's other assignments, whose processes
+must stop. Once a generation is on this list it never leaves it for another
+reason than `Store.RecordNodeRetirement`, which records that the process is
+gone (`stopped_at`, schema version 17). An assignment that may still run
+returns `state.ErrConflict`.
 
 ### HTTPS node join
 
@@ -267,7 +281,10 @@ The server sends a node its complete desired state when a session starts, also
 when it is empty, and again after every change. The message lists the node's
 current assignments in version order, each with its project, slot, generation,
 operation, execution intent, and the process that the server already recorded
-for it. A new process record alone does not trigger a message. Work that is missing from the message is no longer
+for it. It also lists the node's
+[retirements](#retirement-of-replaced-generations), until the agent reports
+that each process is gone. A new process record alone does not trigger a
+message. Work that is missing from the message is no longer
 assigned to the node. An open session checks for changes every second.
 
 ### Assigned work
@@ -289,7 +306,7 @@ session. After a restart it continues from the process that the server
 recorded: it does not repeat a deploy that already became ready or failed. The
 agent saves no work on disk, so after a restart it needs the server.
 
-When an assignment is withdrawn, the agent stops working on it but does not
+The agent does not act on retirements yet. When an assignment is withdrawn, it stops working on it but does not
 stop its process. After first readiness the agent does not watch the process.
 Both are later work.
 
