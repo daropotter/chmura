@@ -232,8 +232,13 @@ as lost when the stream ends or when no acknowledgment arrives for three
 intervals. The second rule covers a peer that stays connected but silent.
 
 When the server shuts down it ends open sessions at once, so a connected agent
-does not hold the server for its shutdown grace period. The server keeps no
-record of connected nodes yet.
+does not hold the server for its shutdown grace period.
+
+A node has one session at a time. When a node opens a new session, the server
+ends its previous one with `Aborted`. An agent that is replaced this way stops
+with a state conflict (exit 3) and does not reconnect, because another process
+is using its identity. The server tracks session ownership in memory. It does
+not store or report which nodes are connected yet.
 
 ### Agent reconnection
 

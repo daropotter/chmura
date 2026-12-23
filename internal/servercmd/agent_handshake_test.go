@@ -124,6 +124,54 @@ func TestAgentHandshakeAuthenticatesTheEnrolledClientCertificate(t *testing.T) {
 			}
 		}
 	})
+	t.Run("newest session replaces the node's previous one", func(t *testing.T) {
+		beat := func(stream grpc.BidiStreamingClient[agentv1.SessionRequest, agentv1.SessionResponse]) {
+			t.Helper()
+			if err := stream.Send(heartbeat); err != nil {
+				t.Fatal(err)
+			}
+			if response, err := stream.Recv(); err != nil || response.GetHeartbeatAck() == nil {
+				t.Fatalf("heartbeat was not acknowledged: %v, %v", response, err)
+			}
+		}
+		_, otherDigest := identity.GenerateNodeJoinToken()
+		if _, _, err := store.IssueNodeJoinToken(ctx, state.IssueNodeJoinTokenRequest{
+			ClusterID: declaration.ClusterID, Location: "room-a", TokenDigest: otherDigest,
+			IdempotencyKey: "issue-other-token", ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		otherPublic, otherKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherSPKI, err := x509.MarshalPKIXPublicKey(otherPublic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, _, err := store.RedeemNodeJoinTokenWithCertificate(ctx, state.RedeemNodeJoinTokenRequest{
+			TokenDigest: otherDigest, PublicKeyDigest: sha256.Sum256(otherSPKI), IdempotencyKey: "join-other",
+		}, func(node state.Node) ([]byte, error) { return issuer.Issue(node.ID, otherPublic) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		neighbor := session(t, identityOf(other.CertificateDER, otherKey))
+		beat(neighbor)
+
+		previous := session(t, identityOf(enrollment.CertificateDER, key))
+		beat(previous)
+		// The second round shows that the end of a replaced session does not release its successor.
+		for range 2 {
+			next := session(t, identityOf(enrollment.CertificateDER, key))
+			beat(next)
+			if _, err := previous.Recv(); status.Code(err) != codes.Aborted {
+				t.Fatalf("previous session was not ended as replaced: %v", err)
+			}
+			beat(next)
+			previous = next
+		}
+		beat(neighbor)
+	})
 	t.Run("session for an unknown node", func(t *testing.T) {
 		stream := session(t, identityOf(issue(t, issuer, "node_unknown", public), key))
 		_ = stream.Send(heartbeat)

@@ -207,6 +207,19 @@ func TestAgentStopsWhenItsIdentityIsRejectedOnReconnect(t *testing.T) {
 	awaitExit(t, done, 1, 5*time.Second, "agent with a rejected identity")
 }
 
+func TestAgentStopsWhenAnotherProcessTakesOverItsIdentity(t *testing.T) {
+	fixture := enrollAgent(t)
+	args := append([]string{"--address", fixture.agentAddress, "--ca-cert", fixture.serverCert,
+		"--identity-dir", fixture.identityDir}, fastReconnect...)
+	_, _, first := startAgentConnect(t, args...)
+	_, stop, second := startAgentConnect(t, args...)
+	// Retrying would take the identity back, and the two processes would replace each other forever.
+	awaitExit(t, first, 3, 5*time.Second, "replaced agent")
+	stillRunning(t, second, time.Second, "agent that took over")
+	stop()
+	awaitExit(t, second, 130, 5*time.Second, "canceled agent")
+}
+
 func TestAgentKeepsRetryingAfterTheServerStops(t *testing.T) {
 	fixture := enrollAgent(t)
 	_, stop, done := startAgentConnect(t, append([]string{"--address", fixture.agentAddress, "--ca-cert", fixture.serverCert,

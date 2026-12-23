@@ -38,7 +38,8 @@ func AgentTransportCredentials(certificate tls.Certificate, nodeCAs *x509.CertPo
 
 type agentService struct {
 	agentv1.UnimplementedAgentServiceServer
-	nodes nodeStore
+	nodes    nodeStore
+	sessions *agentSessions
 	// closing ends open sessions when the server shuts down. Nil never fires.
 	closing <-chan struct{}
 }
@@ -47,7 +48,7 @@ type agentService struct {
 // from the verified client certificate, so it must be served with
 // AgentTransportCredentials.
 func NewAgentService(nodes nodeStore) agentv1.AgentServiceServer {
-	return agentService{nodes: nodes}
+	return agentService{nodes: nodes, sessions: newAgentSessions()}
 }
 
 func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest) (*agentv1.HandshakeResponse, error) {
@@ -59,11 +60,15 @@ func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest
 }
 
 // Session keeps one authenticated node connected and answers its heartbeats.
+// A node has one session at a time: a new one ends the previous with Aborted.
 func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionRequest, agentv1.SessionResponse]) error {
 	ctx := stream.Context()
-	if _, err := s.authenticatedNode(ctx); err != nil {
+	node, err := s.authenticatedNode(ctx)
+	if err != nil {
 		return err
 	}
+	replaced, release := s.sessions.claim(node.ID)
+	defer release()
 	type received struct {
 		request *agentv1.SessionRequest
 		err     error
@@ -86,6 +91,8 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 		select {
 		case <-s.closing:
 			return status.Error(codes.Unavailable, "the server is shutting down")
+		case <-replaced:
+			return status.Error(codes.Aborted, "a newer session of this node replaced this one")
 		case next := <-requests:
 			if errors.Is(next.err, io.EOF) {
 				return nil
@@ -147,7 +154,7 @@ func (s agentService) authenticatedNode(ctx context.Context) (state.Node, error)
 // time to finish before their connections are closed.
 func ServeAgents(ctx context.Context, listener net.Listener, certificate tls.Certificate, nodeCAs *x509.CertPool, nodes nodeStore) error {
 	srv := grpc.NewServer(grpc.Creds(AgentTransportCredentials(certificate, nodeCAs)))
-	agentv1.RegisterAgentServiceServer(srv, agentService{nodes: nodes, closing: ctx.Done()})
+	agentv1.RegisterAgentServiceServer(srv, agentService{nodes: nodes, sessions: newAgentSessions(), closing: ctx.Done()})
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
 	select {
