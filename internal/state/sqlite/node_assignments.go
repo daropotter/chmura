@@ -95,10 +95,14 @@ const (
 	generationIsReplaced = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version)`
 	generationFailed     = `EXISTS (SELECT 1 FROM process_terminals t JOIN generation_processes p USING (scope, slot_id, generation_id)
 		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
-	// A slot keeps its newest generation, unless that failed to start, and the
-	// newest one that became ready. Every other generation must stop. This never
-	// reverts: a replaced generation can no longer record readiness.
-	generationMustStop = `(` + generationFailed + ` OR (` + generationIsReplaced + ` AND (
+	generationTimedOut = `EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
+		AND t.cause = 'startup-timeout')`
+	// A slot keeps its newest generation and the newest one that became ready.
+	// Every other generation must stop, and so must one that still runs after
+	// its startup deadline. A newest generation that exited stays until it is
+	// replaced, because its logs explain the failure. This never reverts: a
+	// replaced generation can no longer record readiness.
+	generationMustStop = `(` + generationTimedOut + ` OR (` + generationIsReplaced + ` AND (
 		NOT EXISTS (SELECT 1 FROM generation_processes p WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 1)
 		OR EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
 			WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version AND p.ever_ready = 1))))`

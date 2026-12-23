@@ -266,4 +266,14 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	}
 	store = openStore(t, path)
 	expect("second version stopped, after reopen", []int64{4}, []int64{1, 3})
+
+	// An exited process has nothing to stop, and its logs explain the failure.
+	five := admit("five", 4)
+	observe(five, false)
+	if _, _, err := store.RecordProcessTerminal(ctx, terminalObservation(five, state.ProcessExited)); err != nil {
+		t.Fatal(err)
+	}
+	expect("fifth version exited during startup", nil, []int64{1, 3})
+	admit("six", 5)
+	expect("sixth version starting", []int64{6}, []int64{1, 3, 5})
 }

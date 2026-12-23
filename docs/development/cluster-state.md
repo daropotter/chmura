@@ -176,10 +176,11 @@ assignments when its configuration
 
 ### Retirement of replaced generations
 
-A slot keeps two generations at most: the newest one, unless it failed to
-start, and the newest one that became ready. During an update both run, which
-is the `surge` replacement mode. After a failed update the earlier version
-keeps running.
+A slot keeps two generations at most: the newest one and the newest one that
+became ready. During an update both run, which is the `surge` replacement mode.
+After a failed update the earlier version keeps running. A new version that
+missed its startup deadline must stop. One that exited has nothing to stop, so
+its Pod stays for its logs until the next deployment.
 
 `Store.ListNodeRetirements` returns a node's other assignments, whose processes
 must stop. Once a generation is on this list it never leaves it for another
