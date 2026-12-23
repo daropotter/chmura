@@ -184,3 +184,18 @@ If the CA cannot issue a usable client certificate, the join fails with
 An agent that needs a client certificate can set `require-certificate` to
 `true` in the join request. A server without a node CA returns `503` before
 redeeming the token.
+
+### Agent handshake identity
+
+`server.NewAgentService` implements the `chmura.agent.v1` `Handshake` call. It
+is served with `server.AgentTransportCredentials`, which requires TLS 1.3 and a
+client certificate trusted by the node CA. The service reads the node ID from
+the single node URI of the verified certificate, loads the enrollment with
+`Store.GetNode`, and compares the certificate's public key digest with the
+recorded one. A match returns the recorded node ID, cluster, and location. The
+request carries no identity fields.
+
+A trusted certificate for an unknown node, or with a key other than the
+enrolled one, returns `Unauthenticated`. A connection without a certificate, or
+with one from another authority, fails in the TLS handshake. `serve` does not
+start this listener yet.

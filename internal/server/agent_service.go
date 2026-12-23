@@ -1,0 +1,91 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+
+	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/identity"
+	"github.com/daropotter/chmura/internal/state"
+)
+
+type nodeStore interface {
+	GetNode(context.Context, string) (state.Node, error)
+}
+
+// AgentTransportCredentials serves the agent channel over TLS 1.3 and admits
+// only clients that present a certificate trusted by the node CA.
+func AgentTransportCredentials(certificate tls.Certificate, nodeCAs *x509.CertPool) credentials.TransportCredentials {
+	return credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    nodeCAs,
+		MinVersion:   tls.VersionTLS13,
+	})
+}
+
+type agentService struct {
+	agentv1.UnimplementedAgentServiceServer
+	nodes nodeStore
+}
+
+// NewAgentService answers agent calls for enrolled nodes. It takes the caller
+// from the verified client certificate, so it must be served with
+// AgentTransportCredentials.
+func NewAgentService(nodes nodeStore) agentv1.AgentServiceServer {
+	return agentService{nodes: nodes}
+}
+
+func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest) (*agentv1.HandshakeResponse, error) {
+	node, err := s.authenticatedNode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.HandshakeResponse{NodeId: node.ID, ClusterId: node.ClusterID, Location: node.Location}, nil
+}
+
+// authenticatedNode binds the verified certificate to its enrollment record.
+// The node URI selects the record and the certificate key must be the enrolled key.
+func (s agentService) authenticatedNode(ctx context.Context) (state.Node, error) {
+	rejected := status.Error(codes.Unauthenticated, "an enrolled node client certificate is required")
+	caller, ok := peer.FromContext(ctx)
+	if !ok {
+		return state.Node{}, rejected
+	}
+	info, ok := caller.AuthInfo.(credentials.TLSInfo)
+	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
+		return state.Node{}, rejected
+	}
+	leaf := info.State.VerifiedChains[0][0]
+	id, ok := identity.NodeIDFromCertificate(leaf)
+	if !ok {
+		return state.Node{}, rejected
+	}
+	// Re-encode the key as enrollment did, so both sides hash the same bytes.
+	key, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil {
+		return state.Node{}, rejected
+	}
+	node, err := s.nodes.GetNode(ctx, id)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.Node{}, rejected
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return state.Node{}, status.FromContextError(ctx.Err()).Err()
+		}
+		return state.Node{}, status.Error(codes.Internal, "could not read the node enrollment")
+	}
+	if node.PublicKeyDigest != sha256.Sum256(key) {
+		return state.Node{}, rejected
+	}
+	return node, nil
+}
