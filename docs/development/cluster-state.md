@@ -222,9 +222,9 @@ configuration error (exit 2).
 ### Agent session
 
 After the handshake, `connect` reports the assignment and opens the `Session`
-stream, which stays open until the command is canceled (exit 130) or the
-connection is lost (exit 1). The server authenticates the stream the same way
-as the handshake.
+stream. The server authenticates the stream the same way as the handshake.
+The command runs until it is canceled (exit 130) or meets an error that
+retrying cannot fix (exit 1).
 
 The agent sends a heartbeat every `--heartbeat-interval` (15 seconds by
 default) and the server acknowledges each one. The agent treats the connection
@@ -233,4 +233,21 @@ intervals. The second rule covers a peer that stays connected but silent.
 
 When the server shuts down it ends open sessions at once, so a connected agent
 does not hold the server for its shutdown grace period. The server keeps no
-record of connected nodes yet, and the agent does not reconnect yet.
+record of connected nodes yet.
+
+### Agent reconnection
+
+The first connection must succeed. A wrong address, an untrusted server
+certificate, or a missing identity ends `connect` at once with a precise error.
+
+After a session has been established, a lost connection is retried. Each
+attempt reloads the saved identity, dials again, and repeats the handshake. The
+delay starts at `--reconnect-delay` (1 second), doubles after every failed
+attempt up to `--reconnect-max-delay` (1 minute), and returns to the start
+after a successful handshake. Each wait is a random duration between half the
+delay and the full delay. The agent writes each loss and the next wait to
+standard error, and reports each new connection on standard output.
+
+The agent stops instead of retrying when the installation rejects the request:
+an identity that is no longer enrolled, an assignment that differs from the
+saved enrollment, or a saved certificate that has expired.

@@ -8,13 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/api/agentv1"
@@ -26,7 +30,7 @@ const handshakeTimeout = 30 * time.Second
 
 func newConnectCmd() *cobra.Command {
 	var address, caPath, directory string
-	var interval time.Duration
+	var interval, minDelay, maxDelay time.Duration
 	cmd := &cobra.Command{
 		Use: "connect", Short: "Connect this enrolled node to its installation",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -52,42 +56,102 @@ func newConnectCmd() *cobra.Command {
 					return &usageError{err}
 				}
 			}
-			certificate, receipt, err := loadNodeIdentity(directory)
-			if err != nil {
-				return err
+			if minDelay <= 0 || maxDelay < minDelay {
+				return &usageError{errors.New("--reconnect-delay must be positive and at most --reconnect-max-delay")}
 			}
-			connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-				RootCAs: roots, Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13,
-			})))
-			if err != nil {
-				return &usageError{fmt.Errorf("invalid agent channel address: %w", err)}
+			attempt := func(ctx context.Context) (bool, error) {
+				return connectOnce(ctx, address, directory, roots, interval, cmd.OutOrStdout())
 			}
-			defer connection.Close()
-			client := agentv1.NewAgentServiceClient(connection)
-			ctx, cancel := context.WithTimeout(cmd.Context(), handshakeTimeout)
-			defer cancel()
-			assignment, err := client.Handshake(ctx, &agentv1.HandshakeRequest{AgentVersion: version.Version})
-			if err != nil {
-				if cmd.Context().Err() != nil {
-					return cmd.Context().Err()
-				}
-				return fmt.Errorf("agent handshake: %w", err)
-			}
-			if assignment.GetNodeId() != receipt.ID || assignment.GetClusterId() != receipt.ClusterID || assignment.GetLocation() != receipt.Location {
-				return errors.New("installation returned an assignment that differs from this node's enrollment")
-			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location); err != nil {
-				return err
-			}
-			return runSession(cmd.Context(), client, interval)
+			return keepConnected(cmd.Context(), attempt, minDelay, maxDelay, cmd.ErrOrStderr())
 		},
 	}
 	cmd.Flags().StringVar(&address, "address", "", "Agent channel address of the installation (host:port)")
 	cmd.Flags().StringVar(&caPath, "ca-cert", "", "PEM CA certificates to trust in addition to system roots")
 	cmd.Flags().DurationVar(&interval, "heartbeat-interval", 15*time.Second, "Time between heartbeats; the session is lost after three unanswered intervals")
+	cmd.Flags().DurationVar(&minDelay, "reconnect-delay", time.Second, "First delay before reconnecting; it doubles after each failed attempt")
+	cmd.Flags().DurationVar(&maxDelay, "reconnect-max-delay", time.Minute, "Largest delay between reconnection attempts")
 	cmd.Flags().StringVar(&directory, "identity-dir", "", "Private directory holding this node's key and enrollment receipt")
 	return cmd
 }
+
+// keepConnected runs attempt until ctx is canceled. The first connection must
+// succeed, so a misconfigured agent fails at once. After that, a lost
+// connection is retried with a doubling, jittered delay, and only an error
+// that retrying cannot fix ends the agent.
+func keepConnected(ctx context.Context, attempt func(context.Context) (bool, error), minDelay, maxDelay time.Duration, diagnostics io.Writer) error {
+	connected, delay := false, minDelay
+	for {
+		established, err := attempt(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if established {
+			connected, delay = true, minDelay
+		}
+		if !connected || !transient(err) {
+			return err
+		}
+		// Jitter spreads the reconnections of agents that lost the same server.
+		wait := delay/2 + rand.N(delay/2+1)
+		fmt.Fprintf(diagnostics, "Connection lost: %v. Reconnecting in %s.\n", err, wait.Round(time.Millisecond))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		delay = min(2*delay, maxDelay)
+	}
+}
+
+// transient reports whether a new connection attempt can fix err: the stream
+// ended, the peer went silent, or the call failed for a reason other than a
+// rejected request.
+func transient(err error) bool {
+	if errors.Is(err, errSilentSession) || errors.Is(err, io.EOF) {
+		return true
+	}
+	var rpc interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &rpc) {
+		return false
+	}
+	switch rpc.GRPCStatus().Code() {
+	case codes.Unauthenticated, codes.PermissionDenied, codes.InvalidArgument, codes.FailedPrecondition, codes.Unimplemented:
+		return false
+	}
+	return true
+}
+
+// connectOnce loads the saved identity, completes the handshake, and runs one
+// session. It reports whether the session was established before it ended.
+func connectOnce(ctx context.Context, address, directory string, roots *x509.CertPool, interval time.Duration, out io.Writer) (bool, error) {
+	certificate, receipt, err := loadNodeIdentity(directory)
+	if err != nil {
+		return false, err
+	}
+	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: roots, Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13,
+	})))
+	if err != nil {
+		return false, &usageError{fmt.Errorf("invalid agent channel address: %w", err)}
+	}
+	defer connection.Close()
+	client := agentv1.NewAgentServiceClient(connection)
+	handshake, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	assignment, err := client.Handshake(handshake, &agentv1.HandshakeRequest{AgentVersion: version.Version})
+	if err != nil {
+		return false, fmt.Errorf("agent handshake: %w", err)
+	}
+	if assignment.GetNodeId() != receipt.ID || assignment.GetClusterId() != receipt.ClusterID || assignment.GetLocation() != receipt.Location {
+		return false, errors.New("installation returned an assignment that differs from this node's enrollment")
+	}
+	if _, err := fmt.Fprintf(out, "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location); err != nil {
+		return false, err
+	}
+	return true, runSession(ctx, client, interval)
+}
+
+var errSilentSession = errors.New("the installation stopped acknowledging heartbeats")
 
 // runSession keeps the node's session open until ctx is canceled or the
 // connection is lost. A connection counts as lost when the stream ends or when
@@ -137,7 +201,7 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 			}
 			return fmt.Errorf("agent session ended: %w", err)
 		case <-silence.C:
-			return errors.New("agent session lost: the installation stopped acknowledging heartbeats")
+			return fmt.Errorf("agent session lost: %w", errSilentSession)
 		case <-acknowledged:
 			silence.Reset(3 * interval)
 		case <-beat.C:
