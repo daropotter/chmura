@@ -153,6 +153,25 @@ including after token expiry. A previously recorded enrollment without a
 certificate can receive one with an exact retry while the token is valid and
 its location is still declared. The original node assignment is preserved.
 
+### Node assignments
+
+Schema version 16 records which node must run a generation.
+`Store.AssignGeneration` gives a project slot's current generation to one node
+of the project's cluster. Assignment versions count up per node and never
+repeat, so a receiver can order them and ignore old ones.
+
+The generation identifies the request, so no separate idempotency key is
+needed. Repeating it for the same node returns the original assignment, also
+after the slot has moved on. A second node for the same generation, a stale
+generation, and a node of another cluster return `state.ErrConflict`. An
+unknown node or generation returns `state.ErrNotFound`. A rejected request
+consumes no version.
+
+`Store.ListNodeAssignments` returns a node's current assignments in version
+order. An assignment stops being current as soon as its slot admits a newer
+generation. The record is desired state only. Nothing creates assignments or
+delivers them to agents yet.
+
 ### HTTPS node join
 
 With `serve --state`, `POST /v1/nodes/join` accepts a node join Bearer token
