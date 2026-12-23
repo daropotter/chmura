@@ -126,3 +126,17 @@ func scanNodeEnrollment(row *sql.Row) (state.NodeEnrollment, []byte, error) {
 	copy(node.PublicKeyDigest[:], digest)
 	return enrollment, key, nil
 }
+
+// GetNode reads an enrolled node by its stable ID. It returns the binding
+// recorded at enrollment, whatever the cluster declares now. The caller
+// decides whether that location may still be served.
+func (s *Store) GetNode(ctx context.Context, id string) (state.Node, error) {
+	enrollment, _, err := scanNodeEnrollment(s.db.QueryRowContext(ctx, `SELECT `+nodeEnrollmentColumns+` FROM nodes WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.Node{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.Node{}, fmt.Errorf("read node: %w", err)
+	}
+	return enrollment.Node, nil
+}
