@@ -122,9 +122,10 @@ const (
 	// only the latest run stays, and none that missed its startup deadline. A
 	// newest version that exited stays until it is replaced, because its logs
 	// explain the failure. This never reverts: a version that must stop can no
-	// longer record readiness.
-	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + ` OR ` + newerVersionWasReady + `
-		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)))`
+	// longer record readiness. The search for a newer ready version may read all
+	// newer ones, so it comes last, when only a few generations are left.
+	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + `
+		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)) OR ` + newerVersionWasReady + `)`
 )
 
 // ListNodeAssignments returns the assignments a node must run and supervise, in
