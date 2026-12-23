@@ -7,6 +7,7 @@ package state
 // show that the node received or applied it.
 type NodeAssignment struct {
 	NodeID     string
+	SpaceID    string
 	Version    int64
 	Generation Generation
 }
