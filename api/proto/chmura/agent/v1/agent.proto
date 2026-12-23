@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package chmura.agent.v1;
+
+option go_package = "github.com/daropotter/chmura/internal/api/agentv1";
+
+// AgentService is the control-plane endpoint that an enrolled agent dials.
+// The server takes the caller's identity from the verified client certificate.
+service AgentService {
+  // Handshake confirms the authenticated node and returns its assignment.
+  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+}
+
+// HandshakeRequest carries facts the agent reports about itself.
+message HandshakeRequest {
+  // The version of the agent binary.
+  string agent_version = 1;
+}
+
+// HandshakeResponse is the assignment the server derived for the caller.
+message HandshakeResponse {
+  // The stable ID of the authenticated node.
+  string node_id = 1;
+  // The stable ID of the cluster the node enrolled in.
+  string cluster_id = 2;
+  // The declared location the node enrolled at.
+  string location = 3;
+}

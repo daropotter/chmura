@@ -60,6 +60,26 @@ public API is unchanged: HTTPS + JSON + SSE.
 mTLS gives the agent its own identity. The interactive channel is a separate
 decision, recorded below.
 
+## gRPC contracts: buf with pinned generators, generated code committed
+
+The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs
+`buf lint` and `buf generate`, and the generated Go is committed under
+`internal/api/agentv1`. A CI job regenerates the code and fails when the result
+differs from the commit.
+
+**Why.** Committed code keeps `go build` and `go test` free of a generation
+step and of a `protoc` installation. Every tool version is pinned in the
+repository: `protoc-gen-go` and `protoc-gen-go-grpc` through `tool` directives
+in `go.mod`, and buf through the version in the `Makefile`, which `go run`
+verifies against the Go checksum database. buf stays out of `go.mod` because
+its dependency graph is large and unrelated to the binaries.
+
+**Consequences.** The pinned versions follow the Go floor. `grpc-go` v1.84 is
+the last minor that declares Go 1.25, and buf v1.65 is the last release that
+builds with Go 1.25.0 without a toolchain switch. Upgrade them together with
+the floor. The first contract is one unary
+`Handshake` call. The session stream arrives with the work that needs it.
+
 ## Interactive channel: WebSocket on the public leg
 
 Interactive commands (`app exec`, `app shell`, `port-forward`) reach the control
