@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc"
@@ -21,8 +22,13 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
+// desiredStateInterval bounds how long a change of a node's assignments waits
+// before an open session delivers it.
+const desiredStateInterval = time.Second
+
 type nodeStore interface {
 	GetNode(context.Context, string) (state.Node, error)
+	ListNodeAssignments(context.Context, string) ([]state.NodeAssignment, error)
 }
 
 // AgentTransportCredentials serves the agent channel over TLS 1.3 and admits
@@ -59,7 +65,8 @@ func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest
 	return &agentv1.HandshakeResponse{NodeId: node.ID, ClusterId: node.ClusterID, Location: node.Location}, nil
 }
 
-// Session keeps one authenticated node connected and answers its heartbeats.
+// Session keeps one authenticated node connected, answers its heartbeats, and
+// sends its complete desired state at the start and after every change.
 // A node has one session at a time: a new one ends the previous with Aborted.
 func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionRequest, agentv1.SessionResponse]) error {
 	ctx := stream.Context()
@@ -87,8 +94,42 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			}
 		}
 	}()
+	var delivered []int64
+	deliver := func(first bool) error {
+		assignments, err := s.nodes.ListNodeAssignments(ctx, node.ID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return status.FromContextError(ctx.Err()).Err()
+			}
+			return status.Error(codes.Internal, "could not read the node's assignments")
+		}
+		desired := &agentv1.DesiredState{}
+		// A version names one immutable assignment, so equal versions mean equal state.
+		var versions []int64
+		for _, assignment := range assignments {
+			versions = append(versions, assignment.Version)
+			desired.Assignments = append(desired.Assignments, &agentv1.Assignment{
+				Version: assignment.Version, ProjectId: assignment.Generation.Scope, SlotId: assignment.Generation.SlotID,
+				GenerationId: assignment.Generation.ID, Intent: assignment.Generation.Intent,
+			})
+		}
+		if !first && slices.Equal(versions, delivered) {
+			return nil
+		}
+		delivered = versions
+		return stream.Send(&agentv1.SessionResponse{Message: &agentv1.SessionResponse_DesiredState{DesiredState: desired}})
+	}
+	if err := deliver(true); err != nil {
+		return err
+	}
+	changes := time.NewTicker(desiredStateInterval)
+	defer changes.Stop()
 	for {
 		select {
+		case <-changes.C:
+			if err := deliver(false); err != nil {
+				return err
+			}
 		case <-s.closing:
 			return status.Error(codes.Unavailable, "the server is shutting down")
 		case <-replaced:

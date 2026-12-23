@@ -43,6 +43,8 @@ message SessionResponse {
   oneof message {
     // Answers one heartbeat.
     HeartbeatAck heartbeat_ack = 1;
+    // Replaces everything the server assigned to the node before.
+    DesiredState desired_state = 2;
   }
 }
 
@@ -51,3 +53,25 @@ message Heartbeat {}
 
 // HeartbeatAck confirms that the server received a heartbeat.
 message HeartbeatAck {}
+
+// DesiredState is the complete set of work the node must run. The server sends
+// it when a session starts, also when it is empty, and after every change.
+// Work that is missing from it is no longer assigned to the node.
+message DesiredState {
+  // Ordered by version.
+  repeated Assignment assignments = 1;
+}
+
+// Assignment is one generation the node must run.
+message Assignment {
+  // Orders the assignments of this node. A version is never reused.
+  int64 version = 1;
+  // The project that owns the slot.
+  string project_id = 2;
+  // The application slot within the project.
+  string slot_id = 3;
+  // Identifies the work. The intent of a generation never changes.
+  string generation_id = 4;
+  // The canonical execution input of the generation.
+  bytes intent = 5;
+}

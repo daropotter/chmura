@@ -169,8 +169,9 @@ consumes no version.
 
 `Store.ListNodeAssignments` returns a node's current assignments in version
 order. An assignment stops being current as soon as its slot admits a newer
-generation. The record is desired state only. Nothing creates assignments or
-delivers them to agents yet.
+generation. The record is desired state only. Agent sessions deliver it, as
+described under [Desired state delivery](#desired-state-delivery). Nothing
+creates assignments yet.
 
 ### HTTPS node join
 
@@ -258,6 +259,16 @@ ends its previous one with `Aborted`. An agent that is replaced this way stops
 with a state conflict (exit 3) and does not reconnect, because another process
 is using its identity. The server tracks session ownership in memory. It does
 not store or report which nodes are connected yet.
+
+### Desired state delivery
+
+The server sends a node its complete desired state when a session starts, also
+when it is empty, and again after every change. The message lists the node's
+current assignments in version order, each with its project, slot, generation,
+and execution intent. Work that is missing from the message is no longer
+assigned to the node. An open session checks for changes every second.
+
+The agent does not act on the desired state or report an outcome yet.
 
 ### Agent reconnection
 
