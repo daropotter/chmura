@@ -131,6 +131,216 @@ func (x *HandshakeResponse) GetLocation() string {
 	return ""
 }
 
+// SessionRequest is one message from the agent.
+type SessionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*SessionRequest_Heartbeat
+	Message       isSessionRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionRequest) Reset() {
+	*x = SessionRequest{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionRequest) ProtoMessage() {}
+
+func (x *SessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionRequest.ProtoReflect.Descriptor instead.
+func (*SessionRequest) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SessionRequest) GetMessage() isSessionRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *SessionRequest) GetHeartbeat() *Heartbeat {
+	if x != nil {
+		if x, ok := x.Message.(*SessionRequest_Heartbeat); ok {
+			return x.Heartbeat
+		}
+	}
+	return nil
+}
+
+type isSessionRequest_Message interface {
+	isSessionRequest_Message()
+}
+
+type SessionRequest_Heartbeat struct {
+	// Shows that the agent is alive and can still reach the server.
+	Heartbeat *Heartbeat `protobuf:"bytes,1,opt,name=heartbeat,proto3,oneof"`
+}
+
+func (*SessionRequest_Heartbeat) isSessionRequest_Message() {}
+
+// SessionResponse is one message from the server.
+type SessionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*SessionResponse_HeartbeatAck
+	Message       isSessionResponse_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionResponse) Reset() {
+	*x = SessionResponse{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionResponse) ProtoMessage() {}
+
+func (x *SessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionResponse.ProtoReflect.Descriptor instead.
+func (*SessionResponse) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SessionResponse) GetMessage() isSessionResponse_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *SessionResponse) GetHeartbeatAck() *HeartbeatAck {
+	if x != nil {
+		if x, ok := x.Message.(*SessionResponse_HeartbeatAck); ok {
+			return x.HeartbeatAck
+		}
+	}
+	return nil
+}
+
+type isSessionResponse_Message interface {
+	isSessionResponse_Message()
+}
+
+type SessionResponse_HeartbeatAck struct {
+	// Answers one heartbeat.
+	HeartbeatAck *HeartbeatAck `protobuf:"bytes,1,opt,name=heartbeat_ack,json=heartbeatAck,proto3,oneof"`
+}
+
+func (*SessionResponse_HeartbeatAck) isSessionResponse_Message() {}
+
+// Heartbeat is sent by the agent at a regular interval.
+type Heartbeat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Heartbeat) Reset() {
+	*x = Heartbeat{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Heartbeat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Heartbeat) ProtoMessage() {}
+
+func (x *Heartbeat) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
+func (*Heartbeat) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{4}
+}
+
+// HeartbeatAck confirms that the server received a heartbeat.
+type HeartbeatAck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeartbeatAck) Reset() {
+	*x = HeartbeatAck{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeartbeatAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeartbeatAck) ProtoMessage() {}
+
+func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeartbeatAck.ProtoReflect.Descriptor instead.
+func (*HeartbeatAck) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{5}
+}
+
 var File_chmura_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_chmura_agent_v1_agent_proto_rawDesc = "" +
@@ -142,9 +352,18 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x02 \x01(\tR\tclusterId\x12\x1a\n" +
-	"\blocation\x18\x03 \x01(\tR\blocation2b\n" +
+	"\blocation\x18\x03 \x01(\tR\blocation\"W\n" +
+	"\x0eSessionRequest\x12:\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x1a.chmura.agent.v1.HeartbeatH\x00R\theartbeatB\t\n" +
+	"\amessage\"b\n" +
+	"\x0fSessionResponse\x12D\n" +
+	"\rheartbeat_ack\x18\x01 \x01(\v2\x1d.chmura.agent.v1.HeartbeatAckH\x00R\fheartbeatAckB\t\n" +
+	"\amessage\"\v\n" +
+	"\tHeartbeat\"\x0e\n" +
+	"\fHeartbeatAck2\xb4\x01\n" +
 	"\fAgentService\x12R\n" +
-	"\tHandshake\x12!.chmura.agent.v1.HandshakeRequest\x1a\".chmura.agent.v1.HandshakeResponseB3Z1github.com/daropotter/chmura/internal/api/agentv1b\x06proto3"
+	"\tHandshake\x12!.chmura.agent.v1.HandshakeRequest\x1a\".chmura.agent.v1.HandshakeResponse\x12P\n" +
+	"\aSession\x12\x1f.chmura.agent.v1.SessionRequest\x1a .chmura.agent.v1.SessionResponse(\x010\x01B3Z1github.com/daropotter/chmura/internal/api/agentv1b\x06proto3"
 
 var (
 	file_chmura_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -158,19 +377,27 @@ func file_chmura_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_chmura_agent_v1_agent_proto_rawDescData
 }
 
-var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_chmura_agent_v1_agent_proto_goTypes = []any{
 	(*HandshakeRequest)(nil),  // 0: chmura.agent.v1.HandshakeRequest
 	(*HandshakeResponse)(nil), // 1: chmura.agent.v1.HandshakeResponse
+	(*SessionRequest)(nil),    // 2: chmura.agent.v1.SessionRequest
+	(*SessionResponse)(nil),   // 3: chmura.agent.v1.SessionResponse
+	(*Heartbeat)(nil),         // 4: chmura.agent.v1.Heartbeat
+	(*HeartbeatAck)(nil),      // 5: chmura.agent.v1.HeartbeatAck
 }
 var file_chmura_agent_v1_agent_proto_depIdxs = []int32{
-	0, // 0: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
-	1, // 1: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	4, // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
+	5, // 1: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
+	0, // 2: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
+	2, // 3: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
+	1, // 4: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
+	3, // 5: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_chmura_agent_v1_agent_proto_init() }
@@ -178,13 +405,19 @@ func file_chmura_agent_v1_agent_proto_init() {
 	if File_chmura_agent_v1_agent_proto != nil {
 		return
 	}
+	file_chmura_agent_v1_agent_proto_msgTypes[2].OneofWrappers = []any{
+		(*SessionRequest_Heartbeat)(nil),
+	}
+	file_chmura_agent_v1_agent_proto_msgTypes[3].OneofWrappers = []any{
+		(*SessionResponse_HeartbeatAck)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chmura_agent_v1_agent_proto_rawDesc), len(file_chmura_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

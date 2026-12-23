@@ -26,6 +26,7 @@ const handshakeTimeout = 30 * time.Second
 
 func newConnectCmd() *cobra.Command {
 	var address, caPath, directory string
+	var interval time.Duration
 	cmd := &cobra.Command{
 		Use: "connect", Short: "Connect this enrolled node to its installation",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -40,6 +41,9 @@ func newConnectCmd() *cobra.Command {
 			}
 			if address == "" || directory == "" {
 				return &usageError{errors.New("connect requires --address and --identity-dir")}
+			}
+			if interval <= 0 {
+				return &usageError{errors.New("--heartbeat-interval must be positive")}
 			}
 			var roots *x509.CertPool
 			if caPath != "" {
@@ -59,9 +63,10 @@ func newConnectCmd() *cobra.Command {
 				return &usageError{fmt.Errorf("invalid agent channel address: %w", err)}
 			}
 			defer connection.Close()
+			client := agentv1.NewAgentServiceClient(connection)
 			ctx, cancel := context.WithTimeout(cmd.Context(), handshakeTimeout)
 			defer cancel()
-			assignment, err := agentv1.NewAgentServiceClient(connection).Handshake(ctx, &agentv1.HandshakeRequest{AgentVersion: version.Version})
+			assignment, err := client.Handshake(ctx, &agentv1.HandshakeRequest{AgentVersion: version.Version})
 			if err != nil {
 				if cmd.Context().Err() != nil {
 					return cmd.Context().Err()
@@ -71,14 +76,74 @@ func newConnectCmd() *cobra.Command {
 			if assignment.GetNodeId() != receipt.ID || assignment.GetClusterId() != receipt.ClusterID || assignment.GetLocation() != receipt.Location {
 				return errors.New("installation returned an assignment that differs from this node's enrollment")
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location)
-			return err
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location); err != nil {
+				return err
+			}
+			return runSession(cmd.Context(), client, interval)
 		},
 	}
 	cmd.Flags().StringVar(&address, "address", "", "Agent channel address of the installation (host:port)")
 	cmd.Flags().StringVar(&caPath, "ca-cert", "", "PEM CA certificates to trust in addition to system roots")
+	cmd.Flags().DurationVar(&interval, "heartbeat-interval", 15*time.Second, "Time between heartbeats; the session is lost after three unanswered intervals")
 	cmd.Flags().StringVar(&directory, "identity-dir", "", "Private directory holding this node's key and enrollment receipt")
 	return cmd
+}
+
+// runSession keeps the node's session open until ctx is canceled or the
+// connection is lost. A connection counts as lost when the stream ends or when
+// no heartbeat is acknowledged for three intervals, which also covers a peer
+// that stays connected but silent.
+func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval time.Duration) error {
+	sessionCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := client.Session(sessionCtx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("open agent session: %w", err)
+	}
+	acknowledged := make(chan struct{}, 1)
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			response, err := stream.Recv()
+			if err != nil {
+				ended <- err
+				return
+			}
+			if response.GetHeartbeatAck() != nil {
+				select {
+				case acknowledged <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	heartbeat := &agentv1.SessionRequest{Message: &agentv1.SessionRequest_Heartbeat{Heartbeat: &agentv1.Heartbeat{}}}
+	beat := time.NewTicker(interval)
+	defer beat.Stop()
+	silence := time.NewTimer(3 * interval)
+	defer silence.Stop()
+	// A failed send ends the stream, and Recv then reports why.
+	_ = stream.Send(heartbeat)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-ended:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("agent session ended: %w", err)
+		case <-silence.C:
+			return errors.New("agent session lost: the installation stopped acknowledging heartbeats")
+		case <-acknowledged:
+			silence.Reset(3 * interval)
+		case <-beat.C:
+			_ = stream.Send(heartbeat)
+		}
+	}
 }
 
 // loadNodeIdentity reads the key and certificate that join saved. It creates

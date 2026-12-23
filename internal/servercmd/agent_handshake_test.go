@@ -94,6 +94,43 @@ func TestAgentHandshakeAuthenticatesTheEnrolledClientCertificate(t *testing.T) {
 		return der
 	}
 
+	session := func(t *testing.T, certificate tls.Certificate) grpc.BidiStreamingClient[agentv1.SessionRequest, agentv1.SessionResponse] {
+		t.Helper()
+		connection, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+			RootCAs: roots, Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13,
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { connection.Close() })
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		t.Cleanup(cancel)
+		stream, err := agentv1.NewAgentServiceClient(connection).Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	heartbeat := &agentv1.SessionRequest{Message: &agentv1.SessionRequest_Heartbeat{Heartbeat: &agentv1.Heartbeat{}}}
+
+	t.Run("session acknowledges heartbeats", func(t *testing.T) {
+		stream := session(t, identityOf(enrollment.CertificateDER, key))
+		for range 2 {
+			if err := stream.Send(heartbeat); err != nil {
+				t.Fatal(err)
+			}
+			if response, err := stream.Recv(); err != nil || response.GetHeartbeatAck() == nil {
+				t.Fatalf("heartbeat was not acknowledged: %v, %v", response, err)
+			}
+		}
+	})
+	t.Run("session for an unknown node", func(t *testing.T) {
+		stream := session(t, identityOf(issue(t, issuer, "node_unknown", public), key))
+		_ = stream.Send(heartbeat)
+		if _, err := stream.Recv(); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("session for an unknown node was not rejected as unauthenticated: %v", err)
+		}
+	})
 	t.Run("provisioned identity", func(t *testing.T) {
 		response, err := handshake(t, identityOf(enrollment.CertificateDER, key))
 		if err != nil {

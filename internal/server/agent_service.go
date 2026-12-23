@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -38,6 +39,8 @@ func AgentTransportCredentials(certificate tls.Certificate, nodeCAs *x509.CertPo
 type agentService struct {
 	agentv1.UnimplementedAgentServiceServer
 	nodes nodeStore
+	// closing ends open sessions when the server shuts down. Nil never fires.
+	closing <-chan struct{}
 }
 
 // NewAgentService answers agent calls for enrolled nodes. It takes the caller
@@ -53,6 +56,52 @@ func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest
 		return nil, err
 	}
 	return &agentv1.HandshakeResponse{NodeId: node.ID, ClusterId: node.ClusterID, Location: node.Location}, nil
+}
+
+// Session keeps one authenticated node connected and answers its heartbeats.
+func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionRequest, agentv1.SessionResponse]) error {
+	ctx := stream.Context()
+	if _, err := s.authenticatedNode(ctx); err != nil {
+		return err
+	}
+	type received struct {
+		request *agentv1.SessionRequest
+		err     error
+	}
+	requests := make(chan received)
+	go func() {
+		for {
+			request, err := stream.Recv()
+			select {
+			case requests <- received{request, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-s.closing:
+			return status.Error(codes.Unavailable, "the server is shutting down")
+		case next := <-requests:
+			if errors.Is(next.err, io.EOF) {
+				return nil
+			}
+			if next.err != nil {
+				return next.err
+			}
+			if next.request.GetHeartbeat() == nil {
+				continue
+			}
+			ack := &agentv1.SessionResponse{Message: &agentv1.SessionResponse_HeartbeatAck{HeartbeatAck: &agentv1.HeartbeatAck{}}}
+			if err := stream.Send(ack); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // authenticatedNode binds the verified certificate to its enrollment record.
@@ -94,11 +143,11 @@ func (s agentService) authenticatedNode(ctx context.Context) (state.Node, error)
 }
 
 // ServeAgents owns listener and serves the agent channel until ctx is
-// canceled. In-flight calls get a bounded time to finish before their
-// connections are closed.
+// canceled. Cancellation ends open sessions, and in-flight calls get a bounded
+// time to finish before their connections are closed.
 func ServeAgents(ctx context.Context, listener net.Listener, certificate tls.Certificate, nodeCAs *x509.CertPool, nodes nodeStore) error {
 	srv := grpc.NewServer(grpc.Creds(AgentTransportCredentials(certificate, nodeCAs)))
-	agentv1.RegisterAgentServiceServer(srv, NewAgentService(nodes))
+	agentv1.RegisterAgentServiceServer(srv, agentService{nodes: nodes, closing: ctx.Done()})
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
 	select {

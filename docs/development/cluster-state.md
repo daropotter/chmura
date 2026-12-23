@@ -217,6 +217,20 @@ the agent channel. It then completes the handshake and compares the returned
 node ID, cluster, and location with the receipt. A difference is an error.
 
 The command creates nothing. An identity directory without an enrollment is a
-configuration error (exit 2). For now `connect` reports the assignment and
-exits after one handshake, bounded by 30 seconds. The long-lived session and
-reconnection build on it.
+configuration error (exit 2).
+
+### Agent session
+
+After the handshake, `connect` reports the assignment and opens the `Session`
+stream, which stays open until the command is canceled (exit 130) or the
+connection is lost (exit 1). The server authenticates the stream the same way
+as the handshake.
+
+The agent sends a heartbeat every `--heartbeat-interval` (15 seconds by
+default) and the server acknowledges each one. The agent treats the connection
+as lost when the stream ends or when no acknowledgment arrives for three
+intervals. The second rule covers a peer that stays connected but silent.
+
+When the server shuts down it ends open sessions at once, so a connected agent
+does not hold the server for its shutdown grace period. The server keeps no
+record of connected nodes yet, and the agent does not reconnect yet.

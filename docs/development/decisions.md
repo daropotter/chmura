@@ -83,6 +83,24 @@ name or address. Selecting the policy by server name on one shared port was
 considered and left out: it needs a second DNS name and still rules out TLS
 termination in front of the API.
 
+## Agent session: one stream, heartbeats in the protocol
+
+The agent keeps one bidirectional `Session` stream to the control plane. Each
+frame is a `oneof` message, and the first message kinds are a heartbeat from
+the agent and its acknowledgment from the server. The agent declares the
+connection lost after three intervals without an acknowledgment.
+
+**Why.** Later work (assignments, outcomes, events) adds message kinds to the
+same stream without a new RPC. A heartbeat in the protocol, answered by the
+service, shows that the server process is handling this node. Transport
+keepalives only show that the connection is open. Three intervals tolerate a
+delayed acknowledgment without hiding a dead peer for long.
+
+**Consequences.** `Handshake` stays a separate unary call that runs before the
+session. The server does not yet enforce a heartbeat deadline or record when a
+node was last seen. Those need a decision about what "online" means, and they
+arrive with the status that reports it.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs
