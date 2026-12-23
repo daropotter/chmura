@@ -1,0 +1,238 @@
+package agentcmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/engine/k3s"
+	"github.com/daropotter/chmura/internal/state"
+)
+
+const workRetryInterval = time.Second
+
+// nodeWork runs the node's assignments. It outlives a session: work continues
+// while the agent is disconnected, and reports wait for the next session.
+type nodeWork struct {
+	ctx         context.Context
+	supervisor  *k3s.Supervisor // nil without runtime access
+	diagnostics io.Writer
+	running     sync.WaitGroup
+
+	mu      sync.Mutex
+	started map[int64]context.CancelFunc
+	slots   map[[2]string]chan struct{} // closed when the slot's latest run ends
+	reports []*pendingReport
+	wake    chan struct{}
+}
+
+type pendingReport struct {
+	report  *agentv1.AssignmentReport
+	session int // the session that sent it last
+	answer  chan bool
+}
+
+func newNodeWork(ctx context.Context, supervisor *k3s.Supervisor, diagnostics io.Writer) *nodeWork {
+	return &nodeWork{ctx: ctx, supervisor: supervisor, diagnostics: diagnostics,
+		started: make(map[int64]context.CancelFunc), slots: make(map[[2]string]chan struct{}), wake: make(chan struct{}, 1)}
+}
+
+// apply starts newly assigned work and stops supervising work that is no
+// longer assigned. It does not stop the process of withdrawn work.
+func (w *nodeWork) apply(desired *agentv1.DesiredState) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	assigned := make(map[int64]bool)
+	waiting := 0
+	for _, assignment := range desired.GetAssignments() {
+		assigned[assignment.GetVersion()] = true
+	}
+	for version, cancel := range w.started {
+		if !assigned[version] {
+			cancel()
+			delete(w.started, version)
+		}
+	}
+	for _, assignment := range desired.GetAssignments() {
+		if _, known := w.started[assignment.GetVersion()]; known {
+			continue
+		}
+		ctx, cancel := context.WithCancel(w.ctx)
+		w.started[assignment.GetVersion()] = cancel
+		if w.supervisor == nil {
+			waiting++
+			continue
+		}
+		slot := [2]string{assignment.GetProjectId(), assignment.GetSlotId()}
+		previous, done := w.slots[slot], make(chan struct{})
+		w.slots[slot] = done
+		w.running.Go(func() {
+			defer close(done)
+			if previous != nil {
+				<-previous
+			}
+			w.run(ctx, assignment)
+		})
+	}
+	if waiting > 0 {
+		fmt.Fprintf(w.diagnostics, "%d assignments are not running: start the agent with --kubeconfig to run them.\n", waiting)
+	}
+}
+
+func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
+	store := newAssignedStore(w, assignment)
+	selection := state.DeployGenerationSelection{ProjectID: assignment.GetProjectId(), SlotID: assignment.GetSlotId(),
+		GenerationID: assignment.GetGenerationId(), OperationID: assignment.GetOperationId()}
+	var last string
+	for {
+		err := w.supervisor.RunAssignedDeploy(ctx, store, selection)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errReportRefused) {
+			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s stopped: %v.\n", selection.SlotID, selection.ProjectID, err)
+			return
+		}
+		if message := err.Error(); message != last {
+			last = message
+			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s is retrying: %v.\n", selection.SlotID, selection.ProjectID, err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(workRetryInterval):
+		}
+	}
+}
+
+// send queues a report and waits until the control plane answers it, across
+// as many sessions as that takes. An assignment has one report at a time.
+func (w *nodeWork) send(ctx context.Context, report *agentv1.AssignmentReport) (bool, error) {
+	pending := &pendingReport{report: report, answer: make(chan bool, 1)}
+	w.mu.Lock()
+	w.reports = append(w.reports, pending)
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+	select {
+	case recorded := <-pending.answer:
+		return recorded, nil
+	case <-ctx.Done():
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.reports = slices.DeleteFunc(w.reports, func(other *pendingReport) bool { return other == pending })
+		return false, ctx.Err()
+	}
+}
+
+// unsent returns the reports that the given session has not carried yet.
+// Sessions are numbered from 1.
+func (w *nodeWork) unsent(session int) []*agentv1.AssignmentReport {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var reports []*agentv1.AssignmentReport
+	for _, pending := range w.reports {
+		if pending.session != session {
+			pending.session = session
+			reports = append(reports, pending.report)
+		}
+	}
+	return reports
+}
+
+func (w *nodeWork) answered(session int, result *agentv1.AssignmentReportResult) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i, pending := range w.reports {
+		if pending.session == session && pending.report.GetVersion() == result.GetVersion() {
+			pending.answer <- result.GetRecorded()
+			w.reports = slices.Delete(w.reports, i, i+1)
+			return
+		}
+	}
+}
+
+var errReportRefused = errors.New("the installation refused the reported process because the assignment is obsolete or already bound")
+
+// assignedStore presents one assignment to the k3s engine. It keeps the facts
+// that the control plane acknowledged and turns new ones into reports. Only
+// one run uses it at a time.
+type assignedStore struct {
+	work       *nodeWork
+	version    int64
+	generation state.Generation
+	process    *state.Process
+}
+
+func newAssignedStore(work *nodeWork, assignment *agentv1.Assignment) *assignedStore {
+	store := &assignedStore{work: work, version: assignment.GetVersion(), generation: state.Generation{
+		Scope: assignment.GetProjectId(), SlotID: assignment.GetSlotId(), ID: assignment.GetGenerationId(),
+		OperationID: assignment.GetOperationId(), Version: 1, Intent: assignment.GetIntent(),
+	}}
+	if recorded := assignment.GetRecordedProcess(); recorded != nil {
+		store.process = store.newProcess(recorded.GetIdentity(), recorded.GetStartedAt().AsTime(), recorded.GetEverReady())
+		if recorded.GetFailed() {
+			store.process.Terminal = &state.ProcessTerminal{}
+		}
+	}
+	return store
+}
+
+func (s *assignedStore) newProcess(identity []byte, started time.Time, ready bool) *state.Process {
+	return &state.Process{Scope: s.generation.Scope, SlotID: s.generation.SlotID, GenerationID: s.generation.ID,
+		Identity: identity, StartedAt: started, EverReady: ready}
+}
+
+func (s *assignedStore) GetCurrentDeployGeneration(ctx context.Context, _ state.DeployGenerationSelection) (state.Generation, error) {
+	return s.generation, ctx.Err()
+}
+
+func (s *assignedStore) CurrentGeneration(ctx context.Context, _, _ string) (state.Generation, error) {
+	return s.generation, ctx.Err()
+}
+
+func (s *assignedStore) GetProcess(ctx context.Context, _, _, _ string) (state.Process, error) {
+	if s.process == nil {
+		return state.Process{}, errors.Join(ctx.Err(), state.ErrNotFound)
+	}
+	return *s.process, ctx.Err()
+}
+
+func (s *assignedStore) RecordDeployProcess(ctx context.Context, _ state.DeployGenerationSelection, observed state.ProcessObservation) (state.Process, bool, error) {
+	if err := s.report(ctx, &agentv1.AssignmentReport{ProcessIdentity: observed.Identity,
+		StartedAt: timestamppb.New(observed.StartedAt), EverReady: observed.EverReady}); err != nil {
+		return state.Process{}, false, err
+	}
+	s.process = s.newProcess(observed.Identity, observed.StartedAt, observed.EverReady)
+	return *s.process, true, nil
+}
+
+func (s *assignedStore) RecordStartupFailure(ctx context.Context, failure state.ProcessTerminalObservation) error {
+	cause := agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT
+	if failure.Terminal.Cause == state.ProcessStartupTimeout {
+		cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT
+	}
+	return s.report(ctx, &agentv1.AssignmentReport{ProcessIdentity: failure.Identity, StartedAt: timestamppb.New(failure.StartedAt),
+		StartupFailure: &agentv1.StartupFailure{Cause: cause, OccurredAt: timestamppb.New(failure.Terminal.OccurredAt), Evidence: failure.Terminal.Evidence}})
+}
+
+func (s *assignedStore) report(ctx context.Context, report *agentv1.AssignmentReport) error {
+	report.Version = s.version
+	recorded, err := s.work.send(ctx, report)
+	if err != nil {
+		return err
+	}
+	if !recorded {
+		return errReportRefused
+	}
+	return nil
+}

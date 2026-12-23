@@ -19,8 +19,6 @@ import (
 	"github.com/daropotter/chmura/internal/supervision"
 	"github.com/distribution/reference"
 	"k8s.io/apimachinery/pkg/util/validation"
-	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 type deployConfig struct {
@@ -72,22 +70,9 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("read deploy space: %w", err)
 	}
-	rules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: config.Kubeconfig}
-	raw, err := rules.Load()
-	if err != nil {
-		return server.DeployWorker{}, fmt.Errorf("load deploy kubeconfig: %w", err)
-	}
-	selected := raw.Contexts[raw.CurrentContext]
-	if raw.CurrentContext == "" || selected == nil || raw.Clusters[selected.Cluster] == nil || raw.Clusters[selected.Cluster].Server == "" {
-		return server.DeployWorker{}, errors.New("deploy kubeconfig requires a current context with an explicit cluster server")
-	}
-	rest, err := clientcmd.NewNonInteractiveClientConfig(*raw, raw.CurrentContext, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
+	client, err := k3s.ClientFromKubeconfig(config.Kubeconfig)
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("configure deploy runtime: %w", err)
-	}
-	client, err := coreclient.NewForConfig(rest)
-	if err != nil {
-		return server.DeployWorker{}, fmt.Errorf("create deploy runtime client: %w", err)
 	}
 	resolver := k3s.Resolver{Client: client}
 	server.RegisterProjectLogsRoute(mux, database, project, resolver)

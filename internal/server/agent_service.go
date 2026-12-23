@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
 	"github.com/daropotter/chmura/internal/identity"
@@ -103,17 +104,27 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			return sessionError(ctx, err, "could not read the node's assignments")
 		}
 		desired := &agentv1.DesiredState{}
-		// A version names one immutable assignment, so equal versions mean equal state.
+		// A version names one immutable assignment, so equal versions mean equal
+		// work. The agent already knows the process facts of its own session.
 		var versions []int64
 		for _, assignment := range assignments {
 			versions = append(versions, assignment.Version)
-			desired.Assignments = append(desired.Assignments, &agentv1.Assignment{
-				Version: assignment.Version, ProjectId: assignment.Generation.Scope, SlotId: assignment.Generation.SlotID,
-				GenerationId: assignment.Generation.ID, Intent: assignment.Generation.Intent,
-			})
 		}
 		if !first && slices.Equal(versions, delivered) {
 			return nil
+		}
+		for _, assignment := range assignments {
+			generation := assignment.Generation
+			message := &agentv1.Assignment{Version: assignment.Version, ProjectId: generation.Scope, SlotId: generation.SlotID,
+				GenerationId: generation.ID, OperationId: generation.OperationID, Intent: generation.Intent}
+			process, err := s.nodes.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
+			if err == nil {
+				message.RecordedProcess = &agentv1.RecordedProcess{Identity: process.Identity, StartedAt: timestamppb.New(process.StartedAt),
+					EverReady: process.EverReady, Failed: process.Terminal != nil}
+			} else if !errors.Is(err, state.ErrNotFound) {
+				return sessionError(ctx, err, "could not read the process of an assignment")
+			}
+			desired.Assignments = append(desired.Assignments, message)
 		}
 		delivered = versions
 		return stream.Send(&agentv1.SessionResponse{Message: &agentv1.SessionResponse_DesiredState{DesiredState: desired}})
