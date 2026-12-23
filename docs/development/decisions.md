@@ -101,6 +101,24 @@ session. The server does not yet enforce a heartbeat deadline or record when a
 node was last seen. Those need a decision about what "online" means, and they
 arrive with the status that reports it.
 
+## Agent reconnection: retry only after a first success
+
+`chmura-agent connect` fails at once if its first connection attempt fails.
+Once a session has been established, it retries a lost connection with a
+doubling, jittered delay for as long as it runs. It stops only on an error
+that a retry cannot fix, such as a rejected identity.
+
+**Why.** A failed first attempt is most often a configuration mistake: a wrong
+address, missing trust, or an identity that never joined. gRPC reports several
+of these with the same status as an unreachable server, so retrying them would
+hide the mistake behind an endless loop. After one success the configuration
+is known to be good, and a loss is a fact about the network or the server.
+
+**Consequences.** An agent that starts while the control plane is down exits,
+and its service manager must restart it. This changes when the agent holds
+assigned state that it has to keep reconciling without a connection. From
+then on it must start without the server.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs
