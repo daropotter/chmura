@@ -78,6 +78,11 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 		deploy.Operation.Status, deploy.RevisionID, deploy.RevisionVersion, deploy.Operation.OperationID); err != nil {
 		return err
 	}
+	if deploy.Restarts > 0 {
+		if _, err := fmt.Fprintf(out, "Restarts: %d\n", deploy.Restarts); err != nil {
+			return err
+		}
+	}
 	process := deploy.Process
 	if cause := deploy.Operation.FailureCause; cause != "" && (process == nil || process.TerminalCause != cause) {
 		if _, err := fmt.Fprintf(out, "Failure cause: %q\n", cause); err != nil {

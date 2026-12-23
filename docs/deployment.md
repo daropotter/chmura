@@ -132,6 +132,11 @@ restarted in the same slot (the classic "stay alive"). The `process` check and
 the `healthy` rule sit *above* that, catching a process that is running but
 wedged.
 
+The first restart is immediate. An application that keeps failing waits longer
+before each further restart, from 10 seconds up to 5 minutes. After it has run
+for 10 minutes, the next failure restarts at once again. `chmura status` shows
+the number of restarts since the deploy. A new deploy does not wait.
+
 ### Probe defaults and execution
 
 Each explicit probe defaults to a `5s` interval and a `2s` timeout. These defaults

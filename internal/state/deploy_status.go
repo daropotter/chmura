@@ -8,6 +8,8 @@ type ProjectDeployStatus struct {
 	RevisionVersion int64
 	Operation       OperationProgress
 	Process         *DeployProcessStatus
+	// Restarts counts the restarts since the deploy. Process describes the latest one.
+	Restarts int64
 }
 
 // DeployProcessStatus carries retained observations without runtime identity.

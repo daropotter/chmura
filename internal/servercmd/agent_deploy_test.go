@@ -215,3 +215,83 @@ func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {
 	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
 	awaitExit(t, second, cli.ExitOK, 15*time.Second, "newer deploy")
 }
+
+func TestFailedApplicationRestartsInItsSlot(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+		strings.Repeat("a", 64), app.Listener.Addr().(*net.TCPAddr).Port))
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	run := func(args ...string) string {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		if code := cli.ExecuteContext(ctx, append(args, "--endpoint", endpoint, "--ca-cert", fixture.serverCert), &out, &diagnostics); code != cli.ExitOK {
+			t.Fatalf("%s exited %d: %s", args[0], code, diagnostics.String())
+		}
+		return out.String()
+	}
+	run("deploy", target, "--file", manifest)
+
+	var alone atomic.Bool
+	runtime.onCreate = func() { alone.Store(runtime.count() == 1) }
+	awaitStatus := func(want ...string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			status := run("status", target)
+			if !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(status, line) }) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("status does not show %q: %s", want, status)
+			}
+		}
+	}
+	runtime.crash()
+	awaitStatus("Restarts: 1", "First readiness recorded: yes")
+	if creates := runtime.creates.Load(); creates != 2 {
+		t.Fatalf("one failure led to %d instances, want 2", creates)
+	}
+	if !alone.Load() {
+		t.Fatal("the restart started before the failed instance was gone")
+	}
+
+	// Logs come from the restarted process.
+	store, err := sqlite.Open(ctx, fixture.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	space, project, _ := strings.Cut(target, "/")
+	if process, err := store.GetProjectLogProcess(ctx, space, project); err != nil || !process.EverReady || process.Terminal != nil {
+		t.Fatalf("logs do not follow the restart: %+v, %v", process, err)
+	}
+
+	// An application that keeps failing must wait before its next restart.
+	runtime.crash()
+	awaitStatus("runtime-exit")
+	time.Sleep(3 * time.Second)
+	if creates := runtime.creates.Load(); creates != 2 {
+		t.Fatalf("the second failure in a row was restarted at once (%d instances)", creates)
+	}
+
+	// A deploy does not wait for that delay.
+	fixed := strings.Replace(manifest, "chmura.yaml", "fixed.yaml", 1)
+	content, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixed, []byte(strings.Replace(string(content), strings.Repeat("a", 64), strings.Repeat("b", 64), 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("deploy", target, "--file", fixed)
+	if status := run("status", target); strings.Contains(status, "Restarts:") {
+		t.Fatalf("a new deploy inherited restarts: %s", status)
+	}
+}

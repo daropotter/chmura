@@ -37,7 +37,7 @@ func projectStatusSnapshot(status state.ProjectDeployStatus) api.ProjectStatus {
 	snapshot := api.ProjectStatus{ProjectID: status.ProjectID}
 	if status.Operation.ID != "" {
 		snapshot.Deployment = &api.DeploymentStatus{RevisionID: status.RevisionID, RevisionVersion: status.RevisionVersion,
-			Operation: operationSnapshot(status.Operation)}
+			Operation: operationSnapshot(status.Operation), Restarts: status.Restarts}
 		if process := status.Process; process != nil {
 			snapshot.Deployment.Process = &api.DeployProcessStatus{EverReady: process.EverReady, TerminalCause: string(process.TerminalCause)}
 		}

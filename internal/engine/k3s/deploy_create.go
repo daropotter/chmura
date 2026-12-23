@@ -68,6 +68,16 @@ func LoadDeployInstanceRequest(ctx context.Context, store deployGenerationReader
 	return decodeDeployGeneration(generation)
 }
 
+// EncodeRestartIntent freezes the same instance as an admitted generation for
+// a restart. The new operation ID gives it its own runtime identity.
+func EncodeRestartIntent(generation state.Generation, operationID string) ([]byte, error) {
+	request, err := decodeDeployGeneration(generation)
+	if err != nil {
+		return nil, err
+	}
+	return EncodeDeployGenerationIntent(operationID, request)
+}
+
 func decodeDeployGeneration(generation state.Generation) (InstanceRequest, error) {
 	var intent deployGenerationIntent
 	if err := yaml.UnmarshalWithOptions(generation.Intent, &intent, yaml.DisallowUnknownField()); err != nil || intent.Version != 1 || intent.Engine != "k3s" {
