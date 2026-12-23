@@ -179,3 +179,34 @@ func TestDeployUpdatesARunningApplication(t *testing.T) {
 	deploy(endpoint, "d", cli.ExitOK)
 	expect("d")
 }
+
+func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	deploy := func(version string) (<-chan int, *bytes.Buffer) {
+		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+			strings.Repeat(version, 64), app.Listener.Addr().(*net.TCPAddr).Port))
+		done, diagnostics := make(chan int, 1), &bytes.Buffer{}
+		go func() {
+			done <- cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, io.Discard, diagnostics)
+		}()
+		return done, diagnostics
+	}
+	// No agent is connected, so the first deploy cannot finish by itself.
+	first, diagnostics := deploy("a")
+	stillRunning(t, first, 2*time.Second, "first deploy")
+	second, _ := deploy("b")
+	awaitExit(t, first, cli.ExitError, 5*time.Second, "superseded deploy")
+	if !strings.Contains(diagnostics.String(), "superseded") {
+		t.Fatalf("superseded deploy does not name its cause: %s", diagnostics.String())
+	}
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	awaitExit(t, second, cli.ExitOK, 15*time.Second, "newer deploy")
+}

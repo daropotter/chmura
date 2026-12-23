@@ -219,10 +219,14 @@ func TestCompleteDeployRejectsObsoleteOrTerminalProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			before, err := store.Get(ctx, project.ID, request.Selection.OperationID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if op, changed, err := store.CompleteDeploy(ctx, request); !errors.Is(err, state.ErrConflict) || changed || op.ID != "" {
 				t.Fatalf("obsolete or terminal process completed deploy: %+v changed=%v error=%v", op, changed, err)
 			}
-			if op, err := store.Get(ctx, project.ID, request.Selection.OperationID); err != nil || op.Status != state.OperationRunning || op.Version != request.OperationVersion || len(op.Result) > 0 {
+			if op, err := store.Get(ctx, project.ID, request.Selection.OperationID); err != nil || op.Status != before.Status || op.Version != before.Version || !bytes.Equal(op.Result, before.Result) {
 				t.Fatalf("rejected completion altered progress: %+v error=%v", op, err)
 			}
 		})

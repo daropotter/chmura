@@ -413,6 +413,8 @@ once the server accepts the deploy. It follows recorded progress on stderr and
 exits `0` for `succeeded` or `1` for `failed`, `canceled` or a stream that ends
 before a terminal state. Pass `--detach` to exit successfully as soon as the ID
 is printed. A recorded failure cause appears in the terminal error when available.
+A project runs one deploy at a time: accepting a newer one ends an unfinished one
+as `canceled` with the cause `superseded`.
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 

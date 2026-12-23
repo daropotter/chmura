@@ -229,3 +229,55 @@ func TestAcceptDeployRejectsStandaloneOperationKey(t *testing.T) {
 		t.Fatalf("deploy could not follow a standalone selection: %+v, created=%v, error=%v", got, created, err)
 	}
 }
+
+func TestAcceptDeployCancelsOnlyOpenDeploysOfTheProject(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t, filepath.Join(t.TempDir(), "state.db"))
+	project := registeredProject(t, store, "production", "shop")
+	next := func(base state.DeployAcceptance, key string) state.DeployAcceptance {
+		t.Helper()
+		request := deployRequest(project, key)
+		request.ExpectedVersion, request.ExpectedRevisionID = base.Selection.Version, base.Selection.RevisionID
+		accepted, created, err := store.AcceptDeploy(ctx, request)
+		if err != nil || !created {
+			t.Fatalf("deploy %s was not accepted: created=%v error=%v", key, created, err)
+		}
+		return accepted
+	}
+	expect := func(accepted state.DeployAcceptance, status state.OperationStatus, version int64, cause string) {
+		t.Helper()
+		progress, err := store.GetDeployProgress(ctx, accepted.Operation.ID)
+		if err != nil || progress.Status != status || progress.Version != version || progress.FailureCause != cause {
+			t.Fatalf("deploy is %+v (%v), want %s at version %d with cause %q", progress, err, status, version, cause)
+		}
+	}
+	unrelated, _, err := store.Accept(ctx, state.Submission{Scope: project.ID, IdempotencyKey: "restart", Kind: "restart", Intent: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := next(state.DeployAcceptance{}, "failed")
+	if _, _, err := store.FailPendingDeploy(ctx, state.DeployPreflightFailure{SpaceID: project.SpaceID, Selection: failed.Selection,
+		OperationVersion: failed.Operation.Version, IdempotencyKey: "fail", Cause: state.DeployUnsupportedPlan}); err != nil {
+		t.Fatal(err)
+	}
+	running := next(failed, "running")
+	if _, _, err := store.StartDeploy(ctx, startRequest(project, running, "start")); err != nil {
+		t.Fatal(err)
+	}
+	expect(running, state.OperationRunning, 2, "")
+	pending := next(running, "pending")
+	expect(running, state.OperationCanceled, 3, "superseded")
+	last := next(pending, "last")
+	expect(pending, state.OperationCanceled, 2, "superseded")
+	expect(failed, state.OperationFailed, 2, string(state.DeployUnsupportedPlan))
+	expect(last, state.OperationPending, 1, "")
+	if op, err := store.Get(ctx, project.ID, unrelated.ID); err != nil || op.Status != state.OperationPending {
+		t.Fatalf("another operation of the project changed: %+v, %v", op, err)
+	}
+	request := deployRequest(project, "running")
+	request.ExpectedVersion, request.ExpectedRevisionID = failed.Selection.Version, failed.Selection.RevisionID
+	if _, created, err := store.AcceptDeploy(ctx, request); err != nil || created {
+		t.Fatalf("retry of a canceled deploy was not recognized: created=%v error=%v", created, err)
+	}
+	expect(last, state.OperationPending, 1, "")
+}

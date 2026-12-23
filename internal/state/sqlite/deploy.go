@@ -36,9 +36,9 @@ func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.Operati
 
 // Only guarded deploy transitions record results with a public failure cause.
 const deployFailureResult = `(SELECT u.result FROM operation_updates u
-	WHERE o.status = 'failed' AND u.operation_id = o.id AND u.status = 'failed'
+	WHERE o.status IN ('failed', 'canceled') AND u.operation_id = o.id AND u.status = o.status
 	AND u.expected_version = o.version - 1
-	AND (u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
+	AND (u.key_hash = '` + deploySupersededKey + `' OR u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
 
 func deployFailureCause(result []byte) string {
 	var failure struct {
@@ -49,7 +49,7 @@ func deployFailureCause(result []byte) string {
 	}
 	switch failure.Cause {
 	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan),
-		string(state.ProcessStartupTimeout), string(state.ProcessExited):
+		string(state.ProcessStartupTimeout), string(state.ProcessExited), state.DeploySuperseded:
 		return failure.Cause
 	default:
 		return ""
@@ -90,7 +90,9 @@ func (s *Store) GetPendingDeploy(ctx context.Context, id string) (state.PendingD
 }
 
 // AcceptDeploy commits a manifest, pending operation and desired selection
-// against the requested base in one transaction. An exact retry returns the
+// against the requested base in one transaction. It also cancels the project's
+// earlier deploys that are still open, because only the current one can finish.
+// An exact retry returns the
 // original acceptance with created=false, even after the head has moved. A
 // canceled or lost response can follow commit, so retry the exact request.
 func (s *Store) AcceptDeploy(ctx context.Context, request state.DeployRequest) (state.DeployAcceptance, bool, error) {
@@ -141,6 +143,30 @@ func (s *Store) acceptDeploy(ctx context.Context, request state.DeployRequest) (
 	return accepted, created, nil
 }
 
+// deploySupersededKey is the receipt key of a cancellation by a newer deploy.
+// An operation has at most one, so the key needs no further identity.
+const deploySupersededKey = "deploy-superseded"
+
+func cancelSupersededDeploys(ctx context.Context, tx *sql.Tx, projectID string) error {
+	result, err := json.Marshal(struct {
+		Cause string `json:"cause"`
+	}{state.DeploySuperseded})
+	if err != nil {
+		return fmt.Errorf("encode superseded deploy result: %w", err)
+	}
+	const open = `scope = ? AND kind = 'deploy' AND status IN ('pending', 'running')
+		AND EXISTS (SELECT 1 FROM revision_selections s WHERE s.project_id = operations.scope AND s.operation_id = operations.id
+			AND s.key_hash = '` + deployRecordKeyPrefix + `' || operations.id)`
+	if _, err := tx.ExecContext(ctx, `INSERT INTO operation_updates (operation_id, key_hash, expected_version, status, result)
+		SELECT id, ?, version, 'canceled', ? FROM operations WHERE `+open, deploySupersededKey, result, projectID); err != nil {
+		return fmt.Errorf("record superseded deploys: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE operations SET status = 'canceled', version = version + 1, result = ? WHERE `+open, result, projectID); err != nil {
+		return fmt.Errorf("cancel superseded deploys: %w", err)
+	}
+	return nil
+}
+
 func createDeploy(ctx context.Context, tx *sql.Tx, request state.DeployRequest, keyHash string) (state.DeployAcceptance, error) {
 	head, err := scanRevisionSelection(tx.QueryRowContext(ctx, currentRevisionQuery, request.SpaceID, request.ProjectID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -148,6 +174,9 @@ func createDeploy(ctx context.Context, tx *sql.Tx, request state.DeployRequest, 
 	}
 	if head.Version != request.ExpectedVersion || head.RevisionID != request.ExpectedRevisionID {
 		return state.DeployAcceptance{}, state.ErrConflict
+	}
+	if err := cancelSupersededDeploys(ctx, tx, request.ProjectID); err != nil {
+		return state.DeployAcceptance{}, err
 	}
 	operationID, revisionID := "op_"+rand.Text(), "rev_"+rand.Text()
 	receiptKey := deployRecordKey(operationID)
