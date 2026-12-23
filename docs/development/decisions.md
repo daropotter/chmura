@@ -60,6 +60,30 @@ public API is unchanged: HTTPS + JSON + SSE.
 mTLS gives the agent its own identity. The interactive channel is a separate
 decision, recorded below.
 
+## Agent channel listener: its own port
+
+`chmura-server serve` serves the agent gRPC channel on a separate listener,
+set with `--agent-listen`. The public HTTPS API keeps its own address. The
+agent listener is opt-in and starts only with a node CA.
+
+**Why.** On its own port the channel can require a client certificate from
+every connection, so a caller without an enrolled identity fails in the TLS
+handshake. A shared port would make the certificate optional, because CLI
+users have none, and move enforcement into the application. A separate port
+also lets an operator terminate TLS in front of the public API while the agent
+port passes through untouched; terminating TLS in front of a shared port would
+drop the node's identity. The two audiences can be firewalled separately, and
+the existing HTTPS server is unchanged.
+
+**Consequences.** An installation exposes two addresses, and an agent needs
+the agent address in addition to the join URL. The agent's connect command
+will take it explicitly at first. Advertising it from the server is a later
+decision. Networks that
+allow only outbound 443 need the agent port published on 443 under another
+name or address. Selecting the policy by server name on one shared port was
+considered and left out: it needs a second DNS name and still rules out TLS
+termination in front of the API.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs

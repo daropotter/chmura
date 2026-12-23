@@ -6,7 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
+	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -88,4 +91,32 @@ func (s agentService) authenticatedNode(ctx context.Context) (state.Node, error)
 		return state.Node{}, rejected
 	}
 	return node, nil
+}
+
+// ServeAgents owns listener and serves the agent channel until ctx is
+// canceled. In-flight calls get a bounded time to finish before their
+// connections are closed.
+func ServeAgents(ctx context.Context, listener net.Listener, certificate tls.Certificate, nodeCAs *x509.CertPool, nodes nodeStore) error {
+	srv := grpc.NewServer(grpc.Creds(AgentTransportCredentials(certificate, nodeCAs)))
+	agentv1.RegisterAgentServiceServer(srv, NewAgentService(nodes))
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		drained := make(chan struct{})
+		go func() {
+			srv.GracefulStop()
+			close(drained)
+		}()
+		select {
+		case <-drained:
+		case <-time.After(5 * time.Second):
+			srv.Stop()
+			<-drained
+		}
+		<-done
+		return ctx.Err()
+	}
 }
