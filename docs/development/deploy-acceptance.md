@@ -330,6 +330,13 @@ running instance alone. It then updates the application twice. The first update
 replaces the running version. The second never becomes ready, so it fails and
 the earlier version keeps running.
 
+`TestAgentRestartOnK3s` covers an application that fails after it was ready. It
+ends the process once while the agent watches and once while the agent is away,
+and then deploys a version whose `healthy` rule fails. It checks that each
+failure is restarted in the same slot, that the second failure in a row waits,
+and that a working version is left alone. It runs `kubectl exec` to end the
+process, so `kubectl` must be installed and allowed to do that.
+
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
 namespaces and to create, read, and watch Pods and read their logs. The node
@@ -338,7 +345,7 @@ must be able to pull the image from Docker Hub.
 ```bash
 CHMURA_TEST_K3S_KUBECONFIG=/path/to/disposable-k3s.yaml \
 CHMURA_TEST_K3S_NODE=node-a \
-  go test ./internal/servercmd -run '^Test(Agent)?DeployOnK3s$' -v -count=1 -timeout=5m
+  go test ./internal/servercmd -run '^Test(Agent)?(Deploy|Restart)OnK3s$' -v -count=1 -timeout=5m
 ```
 
 Where the host cannot reach Pod addresses, for example with Docker Desktop, run
@@ -352,7 +359,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/servercmd.test ./intern
 docker cp /tmp/servercmd.test chmura-k3s:/servercmd.test
 docker exec -e CHMURA_TEST_K3S_NODE=node-a \
   -e CHMURA_TEST_K3S_KUBECONFIG=/etc/rancher/k3s/k3s.yaml chmura-k3s \
-  sh -c 'mkdir -p /tmp && /servercmd.test -test.run "^Test(Agent)?DeployOnK3s$" -test.v'
+  sh -c 'mkdir -p /tmp && /servercmd.test -test.run "^Test(Agent)?(Deploy|Restart)OnK3s$" -test.v'
 docker rm -f -v chmura-k3s
 ```
 
