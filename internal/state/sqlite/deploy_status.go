@@ -47,17 +47,19 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 }
 
 // listEarlierVersions reads the versions that slots keep from other deploys
-// than the current one.
+// than the current one. It starts from the deploys and looks only at the latest
+// run of each, because a failing application may have thousands of runs.
 func listEarlierVersions(ctx context.Context, tx *sql.Tx, projectID, operationID string) ([]state.EarlierVersionStatus, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT g.slot_id, s.revision_id, s.version, (SELECT count(*) FROM generations run
 			WHERE run.scope = g.scope AND run.slot_id = g.slot_id AND run.origin_version = g.origin_version AND run.version > g.origin_version),
 		h.ever_ready, COALESCE(t.cause, '')
-		FROM generations g
-		JOIN generations d ON d.scope = g.scope AND d.slot_id = g.slot_id AND d.version = g.origin_version
+		FROM generations d
+		JOIN generations g ON g.scope = d.scope AND g.slot_id = d.slot_id AND g.version = (SELECT MAX(run.version) FROM generations run
+			WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.version)
 		JOIN revision_selections s ON s.project_id = d.scope AND s.operation_id = d.operation_id
 		LEFT JOIN generation_processes h ON h.scope = g.scope AND h.slot_id = g.slot_id AND h.generation_id = g.id
 		LEFT JOIN process_terminals t ON t.scope = h.scope AND t.slot_id = h.slot_id AND t.generation_id = h.generation_id
-		WHERE g.scope = ? AND d.operation_id <> ? AND `+versionWasReady+` AND NOT `+generationMustStop+` ORDER BY g.slot_id`,
+		WHERE d.scope = ? AND d.version = d.origin_version AND d.operation_id <> ? AND `+versionWasReady+` AND NOT `+generationMustStop+` ORDER BY g.slot_id`,
 		projectID, operationID)
 	if err != nil {
 		return nil, fmt.Errorf("list earlier versions: %w", err)
