@@ -3,7 +3,8 @@ package api
 // JoinNodeRequest carries a signed PKCS#10 request in DER form. JSON encodes
 // the bytes as base64.
 type JoinNodeRequest struct {
-	CSR []byte `json:"csr"`
+	CSR                []byte `json:"csr"`
+	RequireCertificate bool   `json:"require-certificate,omitempty"`
 }
 
 // NodeJoined is the durable enrollment receipt, including the DER client

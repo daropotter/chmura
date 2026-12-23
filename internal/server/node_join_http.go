@@ -42,6 +42,10 @@ func RegisterNodeJoinRoute(mux *http.ServeMux, store nodeEnrollmentStore, issuer
 			writeAPIError(w, http.StatusBadRequest, "node join requires a valid signed certificate request")
 			return
 		}
+		if request.RequireCertificate && issuer == nil {
+			writeAPIError(w, http.StatusServiceUnavailable, "node client certificate issuance is not configured")
+			return
+		}
 		redemption := state.RedeemNodeJoinTokenRequest{
 			TokenDigest: tokenDigest, PublicKeyDigest: publicKeyDigest, IdempotencyKey: key,
 		}

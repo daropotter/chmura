@@ -90,6 +90,12 @@ func TestCommandEnrollsNodeOverHTTPS(t *testing.T) {
 	submit(bearer, "", body, http.StatusBadRequest)
 	submit(bearer, "join", append(bytes.Clone(body), bytes.Repeat([]byte(" "), 5000)...), http.StatusRequestEntityTooLarge)
 
+	required, err := json.Marshal(map[string]any{"csr": csr, "require-certificate": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit(bearer, "join-with-certificate", required, http.StatusServiceUnavailable)
+
 	invalid := bytes.Clone(csr)
 	invalid[len(invalid)-1] ^= 1
 	submit(bearer, "join", nodeJoinBody(t, invalid), http.StatusBadRequest)

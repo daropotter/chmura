@@ -23,7 +23,10 @@ func TestCommandIssuesNodeClientCertificateOverHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := nodeJoinBody(t, csrDER)
+	body, err := json.Marshal(map[string]any{"csr": csrDER, "require-certificate": true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	incompatibleCert, incompatibleKey, _ := writeNodeCAFixture(t, x509.ExtKeyUsageServerAuth)
 	incompatibleClient, incompatibleEndpoint, stop := startDeployServer(t, path, "--node-ca-cert", incompatibleCert, "--node-ca-key", incompatibleKey)
 	postDeployment(t, incompatibleClient, incompatibleEndpoint+"/v1/nodes/join", "Bearer "+token, "join",
