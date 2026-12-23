@@ -76,8 +76,9 @@ func TestDeployWorkerDispatchesCurrentWorkAndRecoversAdmittedPlacement(t *testin
 	if placements != 1 || runtimeLookups != 1 {
 		t.Fatalf("unexpected worker activity: placements=%d runtimes=%d", placements, runtimeLookups)
 	}
-	for _, id := range []string{prepared.Selection.OperationID, standalone.ID} {
-		if op, err := store.Get(ctx, prepared.Project.ID, id); err != nil || op.Status != state.OperationPending {
+	// The newer deploy canceled the first one when it was accepted.
+	for id, want := range map[string]state.OperationStatus{prepared.Selection.OperationID: state.OperationCanceled, standalone.ID: state.OperationPending} {
+		if op, err := store.Get(ctx, prepared.Project.ID, id); err != nil || op.Status != want {
 			t.Fatalf("worker changed an ineligible operation: %+v error=%v", op, err)
 		}
 	}
