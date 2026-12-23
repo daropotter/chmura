@@ -195,3 +195,33 @@ func TestNodeEnrollmentMigrationPreservesIssuedTokens(t *testing.T) {
 		t.Fatalf("schema upgrade did not retain the issued token: joined=%v, error=%v", joined, err)
 	}
 }
+
+func TestGetNodeReadsTheOriginalEnrollmentBinding(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	store := openStore(t, path)
+	declaration, _, request := enrollmentFixture(t, store)
+	node, _, err := store.RedeemNodeJoinToken(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, path)
+	if found, err := store.GetNode(ctx, node.ID); err != nil || found != node {
+		t.Fatalf("lookup after reopen did not return the enrolled node: error=%v", err)
+	}
+	if _, err := store.GetNode(ctx, "node_unknown"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("unknown node ID did not report a missing record: error=%v", err)
+	}
+	if _, _, err := store.WriteClusterDeclaration(ctx, state.WriteClusterDeclarationRequest{
+		ClusterID: declaration.ClusterID, IdempotencyKey: "remove-location", Manifest: clusterManifest("room-b"),
+		ExpectedVersion: declaration.Version, ExpectedRevisionID: declaration.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := store.GetNode(ctx, node.ID); err != nil || found != node {
+		t.Fatalf("lookup after a declaration change did not retain the original binding: error=%v", err)
+	}
+}

@@ -136,6 +136,12 @@ token returns `state.ErrConflict`. Enrollment receipts remain stable when later
 declarations change. Future node removal must retain the enrollment binding
 to preserve single-use semantics.
 
+`Store.GetNode` reads an enrolled node by its stable ID and returns the
+enrollment binding: the node ID, cluster, location, declaration revision, and
+public key digest. An unknown ID returns `state.ErrNotFound`. The lookup
+reports the original binding after later declarations change. An operation
+that depends on the current declaration checks it separately.
+
 ### Initial client certificate state
 
 Schema version 15 adds the initial client certificate DER to the enrollment
