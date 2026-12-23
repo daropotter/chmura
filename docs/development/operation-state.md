@@ -114,7 +114,7 @@ of an atomically accepted deploy or cluster apply, including after a later
 request advances the desired revision. A verified failed deploy includes `failure-cause`
 when recorded by deploy preflight or startup completion. Known causes are
 `image-digest-required`, `unsupported-plan`, `agent-node-required`,
-`startup-timeout`, and `runtime-exit`. Accepting a newer deploy of the project cancels the ones that
+`startup-timeout`, `runtime-exit`, and `instance-lost`. Accepting a newer deploy of the project cancels the ones that
 are still open in the same transaction, with the cause `superseded`. Intent, raw terminal results, and internal operations remain
 private.
 

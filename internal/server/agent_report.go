@@ -165,8 +165,9 @@ func decodeReport(report *agentv1.AssignmentReport) (processFacts, error) {
 	facts := processFacts{everReady: report.GetEverReady(), process: state.ProcessObservation{Identity: report.GetProcessIdentity(), StartedAt: started}}
 	if startup := report.GetStartupFailure(); startup != nil {
 		cause := map[agentv1.StartupFailureCause]state.ProcessTerminalCause{
-			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT: state.ProcessExited,
-			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT:      state.ProcessStartupTimeout,
+			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT:  state.ProcessExited,
+			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT:       state.ProcessStartupTimeout,
+			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_INSTANCE_LOST: state.InstanceLost,
 		}[startup.GetCause()]
 		if facts.terminal = decodeTerminal(started, cause, startup); facts.terminal == nil || facts.everReady {
 			return invalid("requires a cause, time and evidence for a failure before first readiness")
@@ -174,8 +175,9 @@ func decodeReport(report *agentv1.AssignmentReport) (processFacts, error) {
 	}
 	if failure := report.GetProcessFailure(); failure != nil {
 		cause := map[agentv1.ProcessFailureCause]state.ProcessTerminalCause{
-			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT: state.ProcessExited,
-			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY:    state.ProcessUnhealthy,
+			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT:  state.ProcessExited,
+			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY:     state.ProcessUnhealthy,
+			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_INSTANCE_LOST: state.InstanceLost,
 		}[failure.GetCause()]
 		if facts.failure = decodeTerminal(started, cause, failure); facts.failure == nil || !facts.everReady {
 			return invalid("requires a cause, time and evidence for a failure after first readiness")

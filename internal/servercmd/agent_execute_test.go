@@ -42,7 +42,8 @@ type nodeRuntime struct {
 	exits      atomic.Bool
 	mu         sync.Mutex
 	pods       map[string]*corev1.Pod
-	onCreate   func() // runs before a created pod is returned
+	onCreate   func()            // runs before a created pod is returned
+	shape      func(*corev1.Pod) // changes a created pod before it is stored
 }
 
 func (r *nodeRuntime) count() int {
@@ -61,6 +62,20 @@ func (r *nodeRuntime) images() []string {
 	}
 	slices.Sort(images)
 	return images
+}
+
+// loseStatus stops every instance without a record of how its process ended,
+// as the kubelet does when the container runtime no longer knows the container.
+func (r *nodeRuntime) loseStatus() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, stored := range r.pods {
+		pod := stored.DeepCopy()
+		pod.ResourceVersion, pod.Status.Phase = pod.ResourceVersion+"1", corev1.PodFailed
+		pod.Status.ContainerStatuses[0].ContainerID = ""
+		pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}}
+		r.pods[name] = pod
+	}
 }
 
 // crash ends the process of every running instance.
@@ -89,10 +104,10 @@ func (r *nodeRuntime) forgetAll() {
 func newNodeRuntime(t *testing.T) *nodeRuntime {
 	t.Helper()
 	runtime := &nodeRuntime{pods: make(map[string]*corev1.Pod)}
-	fail := func(w http.ResponseWriter, code int, reason metav1.StatusReason) {
+	fail := func(w http.ResponseWriter, code int, reason metav1.StatusReason, details *metav1.StatusDetails) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
-			Status: metav1.StatusFailure, Code: int32(code), Reason: reason})
+			Status: metav1.StatusFailure, Code: int32(code), Reason: reason, Details: details})
 	}
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -115,7 +130,7 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			existing := runtime.pods[pod.Name]
 			runtime.mu.Unlock()
 			if existing != nil {
-				fail(w, http.StatusConflict, metav1.StatusReasonAlreadyExists)
+				fail(w, http.StatusConflict, metav1.StatusReasonAlreadyExists, nil)
 				return
 			}
 			pod.UID, pod.ResourceVersion = types.UID(fmt.Sprintf("pod-uid-%d", runtime.creates.Add(1))), "1"
@@ -128,7 +143,10 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 				container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: container.ContainerID,
 					StartedAt: started, FinishedAt: started, ExitCode: 1, Reason: "Error"}}
 			}
-			pod.Status.ContainerStatuses = []corev1.ContainerStatus{container}
+			pod.Status.ContainerStatuses, pod.CreationTimestamp = []corev1.ContainerStatus{container}, started
+			if runtime.shape != nil {
+				runtime.shape(&pod)
+			}
 			runtime.mu.Lock()
 			runtime.pods[pod.Name] = pod.DeepCopy()
 			runtime.mu.Unlock()
@@ -140,10 +158,16 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 		case r.URL.Query().Get("watch") == "true":
 			w.(http.Flusher).Flush()
 			name, seen := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name="), r.URL.Query().Get("resourceVersion")
+			var last *corev1.Pod
 			for r.Context().Err() == nil {
 				runtime.mu.Lock()
 				pod := runtime.pods[name].DeepCopy()
 				runtime.mu.Unlock()
+				if pod == nil && last != nil {
+					_ = json.NewEncoder(w).Encode(map[string]any{"type": "DELETED", "object": last})
+					return
+				}
+				last = pod
 				if pod != nil && pod.ResourceVersion != seen {
 					seen = pod.ResourceVersion
 					_ = json.NewEncoder(w).Encode(map[string]any{"type": "MODIFIED", "object": pod})
@@ -154,7 +178,7 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 		case r.Method == http.MethodGet && stored != nil:
 			_ = json.NewEncoder(w).Encode(stored)
 		case r.Method == http.MethodGet || r.Method == http.MethodDelete && stored == nil:
-			fail(w, http.StatusNotFound, metav1.StatusReasonNotFound)
+			fail(w, http.StatusNotFound, metav1.StatusReasonNotFound, &metav1.StatusDetails{Name: path.Base(r.URL.Path), Kind: "pods"})
 		case r.Method == http.MethodDelete:
 			var options metav1.DeleteOptions
 			body, err := io.ReadAll(r.Body)
@@ -321,6 +345,46 @@ func TestAgentReportsAStartupFailure(t *testing.T) {
 	}
 }
 
+func TestDeployFailsWhenItsInstanceIsLostDuringStartup(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent did not report the process")
+		}
+	}
+	runtime.forgetAll()
+	if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.InstanceLost)) {
+		t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+	}
+	if creates := runtime.creates.Load(); creates != 1 {
+		t.Fatalf("the agent created %d instances for one deploy", creates)
+	}
+}
+
+// The kubelet rejects an instance when the node has no room for it. Such an
+// instance never starts, also when the node has room again.
+func TestAgentReplacesARejectedInstance(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	runtime.shape = func(pod *corev1.Pod) {
+		if runtime.creates.Load() == 1 {
+			pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+			pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OutOfcpu"}
+		}
+	}
+	deploy := assignDeploy(t, fixture)
+	deploy.ready.Store(true)
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	deploy.await(t, state.OperationSucceeded)
+	if creates := runtime.creates.Load(); creates != 2 {
+		t.Fatalf("the agent created %d instances, want 2", creates)
+	}
+}
+
 func TestAgentKeepsWorkingWhileDisconnected(t *testing.T) {
 	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
 	deploy := assignDeploy(t, fixture)
@@ -481,6 +545,9 @@ func TestAgentReportsAFailureAfterReadiness(t *testing.T) {
 	}{
 		{"exit", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.crash() }, false, state.ProcessExited},
 		{"exit while the agent is down", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.crash() }, true, state.ProcessExited},
+		{"deleted instance", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.forgetAll() }, false, state.InstanceLost},
+		{"instance deleted while the agent is down", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.forgetAll() }, true, state.InstanceLost},
+		{"unknown end", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.loseStatus() }, false, state.InstanceLost},
 		{"failed healthy rule", func(_ *nodeRuntime, deploy *assignedDeploy) { deploy.wedged.Store(true) }, false, state.ProcessUnhealthy},
 	} {
 		t.Run(test.name, func(t *testing.T) {

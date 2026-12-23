@@ -143,6 +143,8 @@ enum ProcessFailureCause {
   PROCESS_FAILURE_CAUSE_RUNTIME_EXIT = 1;
   // The process still runs, but its healthy rule failed.
   PROCESS_FAILURE_CAUSE_UNHEALTHY = 2;
+  // The instance is gone or stopped, and the runtime does not know how it ended.
+  PROCESS_FAILURE_CAUSE_INSTANCE_LOST = 3;
 }
 
 // StartupFailure is verified evidence that a process will not become ready.
@@ -160,6 +162,8 @@ enum StartupFailureCause {
   STARTUP_FAILURE_CAUSE_RUNTIME_EXIT = 1;
   // The process ran, but was not ready in time.
   STARTUP_FAILURE_CAUSE_TIMEOUT = 2;
+  // The instance is gone or stopped, and the runtime does not know how it ended.
+  STARTUP_FAILURE_CAUSE_INSTANCE_LOST = 3;
 }
 
 // AssignmentReportResult tells whether the server holds the reported facts.

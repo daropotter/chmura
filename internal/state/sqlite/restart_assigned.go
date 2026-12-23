@@ -19,12 +19,12 @@ const restartKeyPrefix = "restart:"
 // maxListedFailures bounds the history of one candidate.
 const maxListedFailures = 16
 
-// generationNeedsRestart selects a newest generation g whose process exited or
-// became unhealthy. A deploy that never became ready has failed instead, and a
+// generationNeedsRestart selects a newest generation g whose process exited,
+// became unhealthy or was lost. A deploy that never became ready has failed instead, and a
 // missed startup deadline is a failure as well.
 const generationNeedsRestart = `NOT ` + generationIsReplaced + ` AND EXISTS (SELECT 1 FROM process_terminals t
 	JOIN generation_processes p USING (scope, slot_id, generation_id)
-	WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy')
+	WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy', 'instance-lost')
 	AND (p.ever_ready = 1 OR g.key_hash GLOB '` + restartKeyPrefix + `*'))`
 
 // ListRestartCandidates returns the failed assignments of a node that a

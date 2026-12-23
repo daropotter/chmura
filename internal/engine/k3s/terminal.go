@@ -42,6 +42,11 @@ type processTerminalEvidence struct {
 	Exit      *terminalExit    `json:"runtime-exit,omitempty"`
 	Startup   *terminalStartup `json:"startup-timeout,omitempty"`
 	Unhealthy *terminalHealthy `json:"unhealthy,omitempty"`
+	Lost      *terminalLost    `json:"instance-lost,omitempty"`
+}
+
+type terminalLost struct {
+	Observed string `json:"observed"`
 }
 
 type terminalExit struct {
@@ -89,9 +94,12 @@ func PrepareProcessTerminal(request ProcessTerminalRequest) (state.ProcessTermin
 	}
 	var exit *InstanceExitError
 	hasExit := errors.As(request.Cause, &exit)
+	var lost *InstanceLostError
+	hasLost := errors.As(request.Cause, &lost)
 	startup, unhealthy := errors.Is(request.Cause, probe.ErrStartupTimeout), errors.Is(request.Cause, probe.ErrUnhealthy)
 	if request.Cause == nil || (hasExit && exit == nil) || errors.Is(request.Cause, context.Canceled) || errors.Is(request.Cause, context.DeadlineExceeded) ||
-		errors.Is(request.Cause, ErrObservationLost) || errors.Is(request.Cause, ErrStaleInstance) || (startup && unhealthy) || (hasExit && (startup || unhealthy)) {
+		errors.Is(request.Cause, ErrObservationLost) || errors.Is(request.Cause, ErrStaleInstance) || (startup && unhealthy) || (hasExit && (startup || unhealthy)) ||
+		(hasLost && (lost == nil || hasExit || startup || unhealthy)) {
 		return state.ProcessTerminalObservation{}, ErrNoTerminalEvidence
 	}
 	evidence := processTerminalEvidence{Version: 1, Engine: "k3s"}
@@ -107,6 +115,16 @@ func PrepareProcessTerminal(request ProcessTerminalRequest) (state.ProcessTermin
 		}
 		cause, occurred = state.ProcessExited, exit.FinishedAt.UTC()
 		evidence.Exit = &terminalExit{exit.ResourceVersion, exit.ExitCode, exit.Reason, exit.StartedAt.UTC(), occurred}
+	case hasLost:
+		if lost.Instance != request.Instance {
+			return state.ProcessTerminalObservation{}, state.ErrConflict
+		}
+		occurred, err = terminalObservedAt(request)
+		if err != nil {
+			return state.ProcessTerminalObservation{}, err
+		}
+		cause = state.InstanceLost
+		evidence.Lost = &terminalLost{lost.Observed}
 	case errors.Is(request.Cause, ErrInstanceUnavailable):
 		return state.ProcessTerminalObservation{}, ErrNoTerminalEvidence
 	case startup:

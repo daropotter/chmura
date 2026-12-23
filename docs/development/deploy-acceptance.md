@@ -334,7 +334,8 @@ the earlier version keeps running.
 ends the process once while the agent watches and once while the agent is away,
 and then deploys a version whose `healthy` rule fails. It checks that each
 failure is restarted in the same slot, that the second failure in a row waits,
-and that a working version is left alone. It runs `kubectl exec` to end the
+and that a working version is left alone. Finally it deletes the instance
+outside Chmura and expects a new one. It runs `kubectl exec` to end the
 process, so `kubectl` must be installed and allowed to do that.
 
 Run from an environment that can reach both the k3s API and Pod addresses.

@@ -313,10 +313,21 @@ about. Work that is in neither list is no longer supervised, but its process
 keeps running until the server retires it.
 
 After first readiness the agent supervises the process. It reports when the
-process exits, with any exit code, and when its `healthy` rule fails. A failure
-while the agent was away is found when it returns. `chmura status` shows the
-cause. Losing contact with the k3s API or a missing instance is not proof of a
-failure, so the agent only retries and says so on standard error.
+process exits, with any exit code, when its `healthy` rule fails, and when its
+instance is lost. A failure while the agent was away is found when it returns.
+`chmura status` shows the cause.
+
+An instance is lost (`instance-lost`) when the k3s API confirms that it no
+longer exists, or that it stopped without a usable record of the exit. A node
+drain, an eviction and a deletion outside Chmura end this way. An instance that
+is still stopping is not lost yet. Losing contact with the k3s API is not proof
+of a failure, so the agent only retries and says so on standard error. An
+instance that is lost before its first readiness fails the deploy.
+
+A node can reject an instance before its container starts, for example when it
+has no room. The agent then deletes that instance and creates it again, at most
+every 10 seconds, until the node accepts it or a newer deploy replaces it. The
+agent says so on standard error.
 
 ### Restart of a failed application
 
@@ -336,7 +347,8 @@ for at least 10 minutes ends the series. The delay is computed from recorded
 failures, so it survives a server restart, and a new deploy does not wait for
 it.
 
-A restarted process that exits before it is ready is restarted again. These
+A restarted process that exits or is lost before it is ready is restarted
+again. These
 failures are not restarted:
 
 - A deploy that never became ready. It has failed.
