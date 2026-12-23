@@ -505,9 +505,14 @@ type Assignment struct {
 	// Identifies the work. The intent of a generation never changes.
 	GenerationId string `protobuf:"bytes,4,opt,name=generation_id,json=generationId,proto3" json:"generation_id,omitempty"`
 	// The canonical execution input of the generation.
-	Intent        []byte `protobuf:"bytes,5,opt,name=intent,proto3" json:"intent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Intent []byte `protobuf:"bytes,5,opt,name=intent,proto3" json:"intent,omitempty"`
+	// The operation that admitted the generation.
+	OperationId string `protobuf:"bytes,6,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	// What the server already holds for this assignment. Absent until a process
+	// was reported. It lets a restarted agent continue instead of starting over.
+	RecordedProcess *RecordedProcess `protobuf:"bytes,7,opt,name=recorded_process,json=recordedProcess,proto3" json:"recorded_process,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Assignment) Reset() {
@@ -575,6 +580,92 @@ func (x *Assignment) GetIntent() []byte {
 	return nil
 }
 
+func (x *Assignment) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *Assignment) GetRecordedProcess() *RecordedProcess {
+	if x != nil {
+		return x.RecordedProcess
+	}
+	return nil
+}
+
+// RecordedProcess is the process the server bound to an assignment.
+type RecordedProcess struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The canonical engine identity from the first report.
+	Identity  []byte                 `protobuf:"bytes,1,opt,name=identity,proto3" json:"identity,omitempty"`
+	StartedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// Whether the process has ever met its readiness threshold.
+	EverReady bool `protobuf:"varint,3,opt,name=ever_ready,json=everReady,proto3" json:"ever_ready,omitempty"`
+	// Whether a failure closed the process. No further reports are accepted.
+	Failed        bool `protobuf:"varint,4,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordedProcess) Reset() {
+	*x = RecordedProcess{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordedProcess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordedProcess) ProtoMessage() {}
+
+func (x *RecordedProcess) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordedProcess.ProtoReflect.Descriptor instead.
+func (*RecordedProcess) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RecordedProcess) GetIdentity() []byte {
+	if x != nil {
+		return x.Identity
+	}
+	return nil
+}
+
+func (x *RecordedProcess) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *RecordedProcess) GetEverReady() bool {
+	if x != nil {
+		return x.EverReady
+	}
+	return false
+}
+
+func (x *RecordedProcess) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
 // AssignmentReport is the complete observed state of one assignment, so a
 // later report replaces an earlier one and repeating a report is harmless.
 type AssignmentReport struct {
@@ -595,7 +686,7 @@ type AssignmentReport struct {
 
 func (x *AssignmentReport) Reset() {
 	*x = AssignmentReport{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +698,7 @@ func (x *AssignmentReport) String() string {
 func (*AssignmentReport) ProtoMessage() {}
 
 func (x *AssignmentReport) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +711,7 @@ func (x *AssignmentReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentReport.ProtoReflect.Descriptor instead.
 func (*AssignmentReport) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AssignmentReport) GetVersion() int64 {
@@ -671,7 +762,7 @@ type StartupFailure struct {
 
 func (x *StartupFailure) Reset() {
 	*x = StartupFailure{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -683,7 +774,7 @@ func (x *StartupFailure) String() string {
 func (*StartupFailure) ProtoMessage() {}
 
 func (x *StartupFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -696,7 +787,7 @@ func (x *StartupFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupFailure.ProtoReflect.Descriptor instead.
 func (*StartupFailure) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StartupFailure) GetCause() StartupFailureCause {
@@ -734,7 +825,7 @@ type AssignmentReportResult struct {
 
 func (x *AssignmentReportResult) Reset() {
 	*x = AssignmentReportResult{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +837,7 @@ func (x *AssignmentReportResult) String() string {
 func (*AssignmentReportResult) ProtoMessage() {}
 
 func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +850,7 @@ func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentReportResult.ProtoReflect.Descriptor instead.
 func (*AssignmentReportResult) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AssignmentReportResult) GetVersion() int64 {
@@ -800,7 +891,7 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\tHeartbeat\"\x0e\n" +
 	"\fHeartbeatAck\"M\n" +
 	"\fDesiredState\x12=\n" +
-	"\vassignments\x18\x01 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vassignments\"\x9b\x01\n" +
+	"\vassignments\x18\x01 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vassignments\"\x8b\x02\n" +
 	"\n" +
 	"Assignment\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1d\n" +
@@ -808,7 +899,16 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x17\n" +
 	"\aslot_id\x18\x03 \x01(\tR\x06slotId\x12#\n" +
 	"\rgeneration_id\x18\x04 \x01(\tR\fgenerationId\x12\x16\n" +
-	"\x06intent\x18\x05 \x01(\fR\x06intent\"\xfb\x01\n" +
+	"\x06intent\x18\x05 \x01(\fR\x06intent\x12!\n" +
+	"\foperation_id\x18\x06 \x01(\tR\voperationId\x12K\n" +
+	"\x10recorded_process\x18\a \x01(\v2 .chmura.agent.v1.RecordedProcessR\x0frecordedProcess\"\x9f\x01\n" +
+	"\x0fRecordedProcess\x12\x1a\n" +
+	"\bidentity\x18\x01 \x01(\fR\bidentity\x129\n" +
+	"\n" +
+	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1d\n" +
+	"\n" +
+	"ever_ready\x18\x03 \x01(\bR\teverReady\x12\x16\n" +
+	"\x06failed\x18\x04 \x01(\bR\x06failed\"\xfb\x01\n" +
 	"\x10AssignmentReport\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12)\n" +
 	"\x10process_identity\x18\x02 \x01(\fR\x0fprocessIdentity\x129\n" +
@@ -846,7 +946,7 @@ func file_chmura_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_chmura_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_chmura_agent_v1_agent_proto_goTypes = []any{
 	(StartupFailureCause)(0),       // 0: chmura.agent.v1.StartupFailureCause
 	(*HandshakeRequest)(nil),       // 1: chmura.agent.v1.HandshakeRequest
@@ -857,31 +957,34 @@ var file_chmura_agent_v1_agent_proto_goTypes = []any{
 	(*HeartbeatAck)(nil),           // 6: chmura.agent.v1.HeartbeatAck
 	(*DesiredState)(nil),           // 7: chmura.agent.v1.DesiredState
 	(*Assignment)(nil),             // 8: chmura.agent.v1.Assignment
-	(*AssignmentReport)(nil),       // 9: chmura.agent.v1.AssignmentReport
-	(*StartupFailure)(nil),         // 10: chmura.agent.v1.StartupFailure
-	(*AssignmentReportResult)(nil), // 11: chmura.agent.v1.AssignmentReportResult
-	(*timestamppb.Timestamp)(nil),  // 12: google.protobuf.Timestamp
+	(*RecordedProcess)(nil),        // 9: chmura.agent.v1.RecordedProcess
+	(*AssignmentReport)(nil),       // 10: chmura.agent.v1.AssignmentReport
+	(*StartupFailure)(nil),         // 11: chmura.agent.v1.StartupFailure
+	(*AssignmentReportResult)(nil), // 12: chmura.agent.v1.AssignmentReportResult
+	(*timestamppb.Timestamp)(nil),  // 13: google.protobuf.Timestamp
 }
 var file_chmura_agent_v1_agent_proto_depIdxs = []int32{
 	5,  // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
-	9,  // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
+	10, // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
 	6,  // 2: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
 	7,  // 3: chmura.agent.v1.SessionResponse.desired_state:type_name -> chmura.agent.v1.DesiredState
-	11, // 4: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
+	12, // 4: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
 	8,  // 5: chmura.agent.v1.DesiredState.assignments:type_name -> chmura.agent.v1.Assignment
-	12, // 6: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
-	10, // 7: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
-	0,  // 8: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
-	12, // 9: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
-	1,  // 10: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
-	3,  // 11: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
-	2,  // 12: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
-	4,  // 13: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
-	12, // [12:14] is the sub-list for method output_type
-	10, // [10:12] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	9,  // 6: chmura.agent.v1.Assignment.recorded_process:type_name -> chmura.agent.v1.RecordedProcess
+	13, // 7: chmura.agent.v1.RecordedProcess.started_at:type_name -> google.protobuf.Timestamp
+	13, // 8: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
+	11, // 9: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
+	0,  // 10: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
+	13, // 11: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	1,  // 12: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
+	3,  // 13: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
+	2,  // 14: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
+	4,  // 15: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
+	14, // [14:16] is the sub-list for method output_type
+	12, // [12:14] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_chmura_agent_v1_agent_proto_init() }
@@ -904,7 +1007,7 @@ func file_chmura_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chmura_agent_v1_agent_proto_rawDesc), len(file_chmura_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

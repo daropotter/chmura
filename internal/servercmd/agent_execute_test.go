@@ -1,0 +1,280 @@
+package servercmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubescheme "k8s.io/client-go/kubernetes/scheme"
+
+	"github.com/daropotter/chmura/internal/agentcmd"
+	"github.com/daropotter/chmura/internal/engine/k3s"
+	"github.com/daropotter/chmura/internal/server"
+	"github.com/daropotter/chmura/internal/state"
+	"github.com/daropotter/chmura/internal/state/sqlite"
+)
+
+// nodeRuntime is a Kubernetes API that runs every created pod at once.
+type nodeRuntime struct {
+	kubeconfig string
+	creates    atomic.Int32
+	exits      atomic.Bool
+	pod        atomic.Pointer[corev1.Pod]
+}
+
+func newNodeRuntime(t *testing.T) *nodeRuntime {
+	t.Helper()
+	runtime := &nodeRuntime{}
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost:
+			body, err := io.ReadAll(r.Body)
+			var pod corev1.Pod
+			if err == nil {
+				_, _, err = kubescheme.Codecs.UniversalDeserializer().Decode(body, nil, &pod)
+			}
+			if err != nil {
+				t.Errorf("invalid pod: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if existing := runtime.pod.Load(); existing != nil && existing.Name == pod.Name {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status: metav1.StatusFailure, Code: http.StatusConflict, Reason: metav1.StatusReasonAlreadyExists})
+				return
+			}
+			runtime.creates.Add(1)
+			pod.UID, pod.ResourceVersion = "pod-uid", "1"
+			started := metav1.Now()
+			container := corev1.ContainerStatus{Name: pod.Spec.Containers[0].Name, ContainerID: "containerd://test",
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}
+			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "127.0.0.1"}
+			if runtime.exits.Load() {
+				pod.Status.Phase = corev1.PodFailed
+				container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: container.ContainerID,
+					StartedAt: started, FinishedAt: started, ExitCode: 1, Reason: "Error"}}
+			}
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{container}
+			runtime.pod.Store(&pod)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(&pod)
+		case r.URL.Query().Get("watch") == "true":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case r.Method == http.MethodGet && runtime.pod.Load() != nil:
+			_ = json.NewEncoder(w).Encode(runtime.pod.Load())
+		default:
+			t.Errorf("unexpected runtime request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(api.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
+	runtime.kubeconfig = filepath.Join(t.TempDir(), "kubeconfig")
+	content := fmt.Sprintf("apiVersion: v1\nkind: Config\ncurrent-context: test\nclusters:\n- name: test\n  cluster:\n    server: %s\n    certificate-authority-data: %s\ncontexts:\n- name: test\n  context: {cluster: test, user: test}\nusers:\n- name: test\n  user: {}\n",
+		api.URL, base64.StdEncoding.EncodeToString(cert))
+	if err := os.WriteFile(runtime.kubeconfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return runtime
+}
+
+// assignedDeploy is a started deploy of one web application, assigned to the
+// enrolled node. The application answers its readiness check once ready is set.
+type assignedDeploy struct {
+	store     *sqlite.Store
+	projectID string
+	operation string
+	ready     atomic.Bool
+}
+
+func assignDeploy(t *testing.T, fixture enrolledAgentFixture) *assignedDeploy {
+	t.Helper()
+	ctx := context.Background()
+	deploy := &assignedDeploy{}
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !deploy.ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(app.Close)
+	store, err := sqlite.Open(ctx, fixture.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	space, _, err := store.CreateSpace(ctx, state.CreateSpaceRequest{Name: "production", ClusterID: fixture.declaration.ClusterID, IdempotencyKey: "space"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, _, err := store.CreateProject(ctx, state.CreateProjectRequest{Name: "shop", SpaceID: space.ID, IdempotencyKey: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
+	manifest := fmt.Appendf(nil, "version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n        interval: 50ms\n",
+		image, app.Listener.Addr().(*net.TCPAddr).Port)
+	accepted, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{SpaceID: space.ID, ProjectID: project.ID, IdempotencyKey: "deploy", Manifest: manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := server.PrepareDeploy(ctx, store, accepted.Operation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, _, err := server.StartPreparedDeploy(ctx, store, prepared, "start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := k3s.EncodeDeployGenerationIntent(running.ID, k3s.InstanceRequest{Namespace: "shop-runtime", Plan: prepared.Plan,
+		ResolvedImage: image, NodeName: "node-a", CPUMilli: 100, MemoryBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{SpaceID: space.ID, RevisionID: accepted.Selection.RevisionID,
+		RevisionVersion: accepted.Selection.Version, OperationVersion: running.Version, Generation: state.GenerationRequest{Scope: project.ID,
+			SlotID: "web/0", ID: running.ID, OperationID: running.ID, IdempotencyKey: "admit", Intent: intent}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: fixture.nodeID, Scope: project.ID, SlotID: "web/0", GenerationID: running.ID}); err != nil {
+		t.Fatal(err)
+	}
+	deploy.store, deploy.projectID, deploy.operation = store, project.ID, running.ID
+	return deploy
+}
+
+func (d *assignedDeploy) await(t *testing.T, want state.OperationStatus) state.Operation {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		operation, err := d.store.Get(context.Background(), d.projectID, d.operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if operation.Status == want {
+			return operation
+		}
+		if operation.Status != state.OperationRunning || time.Now().After(deadline) {
+			t.Fatalf("deploy is %s, want %s: %s", operation.Status, want, operation.Result)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func executorArgs(address string, fixture enrolledAgentFixture, runtime *nodeRuntime) []string {
+	return append([]string{"--address", address, "--ca-cert", fixture.serverCert, "--identity-dir", fixture.identityDir,
+		"--kubeconfig", runtime.kubeconfig}, fastReconnect...)
+}
+
+func TestAgentRunsItsAssignedDeployOnce(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	deploy.ready.Store(true)
+	_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	finished := deploy.await(t, state.OperationSucceeded)
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+
+	// The process is gone and the application is broken. A restarted agent must neither repeat nor revise a finished deploy.
+	runtime.pod.Store(nil)
+	deploy.ready.Store(false)
+	_, _, done = startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	stillRunning(t, done, 1500*time.Millisecond, "restarted agent")
+	if creates := runtime.creates.Load(); creates != 1 {
+		t.Fatalf("agents created %d instances, want 1", creates)
+	}
+	if again := deploy.await(t, state.OperationSucceeded); again.Version != finished.Version {
+		t.Fatalf("restarted agent changed the deploy from version %d to %d", finished.Version, again.Version)
+	}
+}
+
+func TestAgentReportsAStartupFailure(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	runtime.exits.Store(true)
+	deploy := assignDeploy(t, fixture)
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.ProcessExited)) {
+		t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+	}
+}
+
+func TestAgentKeepsWorkingWhileDisconnected(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	proxy := newFaultProxy(t, fixture.agentAddress)
+	lines, _, done := startAgentConnectLines(t, executorArgs(proxy.address, fixture, runtime)...)
+	awaitConnected(t, lines)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("agent did not report the process: %v", err)
+		}
+	}
+	proxy.cut()
+	// First readiness happens while no connection can carry it.
+	deploy.ready.Store(true)
+	stillRunning(t, done, time.Second, "disconnected agent")
+	deploy.ready.Store(false)
+	proxy.mode.Store(proxyForward)
+	awaitConnected(t, lines)
+	deploy.await(t, state.OperationSucceeded)
+	if creates := runtime.creates.Load(); creates != 1 {
+		t.Fatalf("agent created %d instances, want 1", creates)
+	}
+}
+
+func TestAgentContinuesUnfinishedWorkAfterARestart(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	deploy := assignDeploy(t, fixture)
+	_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("agent did not report the process: %v", err)
+		}
+	}
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+	deploy.ready.Store(true)
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	deploy.await(t, state.OperationSucceeded)
+	if creates := runtime.creates.Load(); creates != 1 {
+		t.Fatalf("agents created %d instances, want 1", creates)
+	}
+}
+
+func TestAgentWithoutRuntimeAccessSaysThatWorkIsWaiting(t *testing.T) {
+	fixture := enrollAgent(t)
+	assignDeploy(t, fixture)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var out, diagnostics bytes.Buffer
+	args := []string{"connect", "--address", fixture.agentAddress, "--ca-cert", fixture.serverCert, "--identity-dir", fixture.identityDir}
+	agentcmd.Execute(ctx, args, &out, &diagnostics)
+	if !strings.Contains(diagnostics.String(), "--kubeconfig") {
+		t.Fatalf("agent did not explain why its work is not running: %q", diagnostics.String())
+	}
+	diagnostics.Reset()
+	if code := agentcmd.Execute(context.Background(), append(args, "--kubeconfig", filepath.Join(t.TempDir(), "missing")), &out, &diagnostics); code != 2 {
+		t.Fatalf("missing kubeconfig exited %d, want 2: %s", code, diagnostics.String())
+	}
+}

@@ -80,6 +80,22 @@ message Assignment {
   string generation_id = 4;
   // The canonical execution input of the generation.
   bytes intent = 5;
+  // The operation that admitted the generation.
+  string operation_id = 6;
+  // What the server already holds for this assignment. Absent until a process
+  // was reported. It lets a restarted agent continue instead of starting over.
+  RecordedProcess recorded_process = 7;
+}
+
+// RecordedProcess is the process the server bound to an assignment.
+message RecordedProcess {
+  // The canonical engine identity from the first report.
+  bytes identity = 1;
+  google.protobuf.Timestamp started_at = 2;
+  // Whether the process has ever met its readiness threshold.
+  bool ever_ready = 3;
+  // Whether a failure closed the process. No further reports are accepted.
+  bool failed = 4;
 }
 
 // AssignmentReport is the complete observed state of one assignment, so a

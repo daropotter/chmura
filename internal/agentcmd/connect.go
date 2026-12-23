@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -23,13 +24,14 @@ import (
 	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/api/agentv1"
 	"github.com/daropotter/chmura/internal/apiclient"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/version"
 )
 
 const handshakeTimeout = 30 * time.Second
 
 func newConnectCmd() *cobra.Command {
-	var address, caPath, directory string
+	var address, caPath, directory, kubeconfig string
 	var interval, minDelay, maxDelay time.Duration
 	cmd := &cobra.Command{
 		Use: "connect", Short: "Connect this enrolled node to its installation",
@@ -59,14 +61,30 @@ func newConnectCmd() *cobra.Command {
 			if minDelay <= 0 || maxDelay < minDelay {
 				return &usageError{errors.New("--reconnect-delay must be positive and at most --reconnect-max-delay")}
 			}
-			attempt := func(ctx context.Context) (bool, error) {
-				return connectOnce(ctx, address, directory, roots, interval, cmd.OutOrStdout())
+			var supervisor *k3s.Supervisor
+			if cmd.Flags().Changed("kubeconfig") {
+				client, err := k3s.ClientFromKubeconfig(kubeconfig)
+				if err != nil {
+					return &usageError{err}
+				}
+				supervisor = &k3s.Supervisor{Resolver: k3s.Resolver{Client: client}}
 			}
-			return keepConnected(cmd.Context(), attempt, minDelay, maxDelay, cmd.ErrOrStderr())
+			ctx, stop := context.WithCancel(cmd.Context())
+			diagnostics := &lockedWriter{writer: cmd.ErrOrStderr()}
+			work := newNodeWork(ctx, supervisor, diagnostics)
+			defer work.running.Wait()
+			defer stop()
+			session := 0
+			attempt := func(ctx context.Context) (bool, error) {
+				session++
+				return connectOnce(ctx, address, directory, roots, interval, cmd.OutOrStdout(), work, session)
+			}
+			return keepConnected(ctx, attempt, minDelay, maxDelay, diagnostics)
 		},
 	}
 	cmd.Flags().StringVar(&address, "address", "", "Agent channel address of the installation (host:port)")
 	cmd.Flags().StringVar(&caPath, "ca-cert", "", "PEM CA certificates to trust in addition to system roots")
+	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "Kubeconfig for the k3s API; without it the agent connects but runs no work")
 	cmd.Flags().DurationVar(&interval, "heartbeat-interval", 15*time.Second, "Time between heartbeats; the session is lost after three unanswered intervals")
 	cmd.Flags().DurationVar(&minDelay, "reconnect-delay", time.Second, "First delay before reconnecting; it doubles after each failed attempt")
 	cmd.Flags().DurationVar(&maxDelay, "reconnect-max-delay", time.Minute, "Largest delay between reconnection attempts")
@@ -123,7 +141,7 @@ func transient(err error) bool {
 
 // connectOnce loads the saved identity, completes the handshake, and runs one
 // session. It reports whether the session was established before it ended.
-func connectOnce(ctx context.Context, address, directory string, roots *x509.CertPool, interval time.Duration, out io.Writer) (bool, error) {
+func connectOnce(ctx context.Context, address, directory string, roots *x509.CertPool, interval time.Duration, out io.Writer, work *nodeWork, session int) (bool, error) {
 	certificate, receipt, err := loadNodeIdentity(directory)
 	if err != nil {
 		return false, err
@@ -148,7 +166,7 @@ func connectOnce(ctx context.Context, address, directory string, roots *x509.Cer
 	if _, err := fmt.Fprintf(out, "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location); err != nil {
 		return false, err
 	}
-	return true, runSession(ctx, client, interval)
+	return true, runSession(ctx, client, interval, work, session)
 }
 
 var (
@@ -158,11 +176,24 @@ var (
 	errSessionReplaced = errors.New("another agent process connected with this node's identity")
 )
 
-// runSession keeps the node's session open until ctx is canceled or the
-// connection is lost. A connection counts as lost when the stream ends or when
-// no heartbeat is acknowledged for three intervals, which also covers a peer
-// that stays connected but silent.
-func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval time.Duration) error {
+// lockedWriter lets the connection and the node's work share one writer.
+type lockedWriter struct {
+	mu     sync.Mutex
+	writer io.Writer
+}
+
+func (w *lockedWriter) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writer.Write(data)
+}
+
+// runSession carries desired state to the node's work and its reports back. It
+// keeps the session open until ctx is canceled or the connection is lost. A
+// connection counts as lost when the stream ends or when no heartbeat is
+// acknowledged for three intervals, which also covers a peer that stays
+// connected but silent.
+func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval time.Duration, work *nodeWork, session int) error {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := client.Session(sessionCtx)
@@ -172,7 +203,7 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 		}
 		return fmt.Errorf("open agent session: %w", err)
 	}
-	acknowledged := make(chan struct{}, 1)
+	responses := make(chan *agentv1.SessionResponse)
 	ended := make(chan error, 1)
 	go func() {
 		for {
@@ -181,11 +212,10 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 				ended <- err
 				return
 			}
-			if response.GetHeartbeatAck() != nil {
-				select {
-				case acknowledged <- struct{}{}:
-				default:
-				}
+			select {
+			case responses <- response:
+			case <-sessionCtx.Done():
+				return
 			}
 		}
 	}()
@@ -196,6 +226,12 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 	defer silence.Stop()
 	// A failed send ends the stream, and Recv then reports why.
 	_ = stream.Send(heartbeat)
+	sendReports := func() {
+		for _, report := range work.unsent(session) {
+			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_AssignmentReport{AssignmentReport: report}})
+		}
+	}
+	sendReports()
 	for {
 		select {
 		case <-ctx.Done():
@@ -210,8 +246,17 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 			return fmt.Errorf("agent session ended: %w", err)
 		case <-silence.C:
 			return fmt.Errorf("agent session lost: %w", errSilentSession)
-		case <-acknowledged:
-			silence.Reset(3 * interval)
+		case response := <-responses:
+			switch {
+			case response.GetHeartbeatAck() != nil:
+				silence.Reset(3 * interval)
+			case response.GetDesiredState() != nil:
+				work.apply(response.GetDesiredState())
+			case response.GetAssignmentReportResult() != nil:
+				work.answered(session, response.GetAssignmentReportResult())
+			}
+		case <-work.wake:
+			sendReports()
 		case <-beat.C:
 			_ = stream.Send(heartbeat)
 		}

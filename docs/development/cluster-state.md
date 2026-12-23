@@ -265,10 +265,31 @@ not store or report which nodes are connected yet.
 The server sends a node its complete desired state when a session starts, also
 when it is empty, and again after every change. The message lists the node's
 current assignments in version order, each with its project, slot, generation,
-and execution intent. Work that is missing from the message is no longer
+operation, execution intent, and the process that the server already recorded
+for it. A new process record alone does not trigger a message. Work that is missing from the message is no longer
 assigned to the node. An open session checks for changes every second.
 
-The agent does not act on the desired state yet.
+### Assigned work
+
+With `connect --kubeconfig <file>`, the agent runs its assignments through the
+k3s API. It uses the file's current context and ignores `KUBECONFIG` and other
+default locations. An unusable file is a configuration error (exit 2). Without
+the flag the agent stays connected, runs nothing, and says on standard error
+that assignments are waiting.
+
+For each assignment the agent creates the instance, or finds the one it
+created before, waits for first readiness, and reports the result as described
+below. Work that fails for another reason is retried every second.
+
+Work does not depend on the connection. While the agent is disconnected it
+keeps checking readiness, and it sends unanswered reports again in the next
+session. After a restart it continues from the process that the server
+recorded: it does not repeat a deploy that already became ready or failed. The
+agent saves no work on disk, so after a restart it needs the server.
+
+When an assignment is withdrawn, the agent stops working on it but does not
+stop its process. After first readiness the agent does not watch the process.
+Both are later work.
 
 ### Assignment reports
 
