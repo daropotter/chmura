@@ -76,7 +76,7 @@ func TestNodeCertificateMigrationPreservesLegacyEnrollments(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if _, err := db.Exec("DROP TABLE node_assignments; ALTER TABLE nodes DROP COLUMN join_certificate_der; DROP INDEX generations_by_origin; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 14;"); err != nil {
+			if _, err := db.Exec("DROP TABLE node_assignments; ALTER TABLE nodes DROP COLUMN join_certificate_der; DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 14;"); err != nil {
 				t.Fatal(err)
 			}
 			if expired {

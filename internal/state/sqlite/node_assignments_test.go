@@ -176,7 +176,7 @@ func TestNodeAssignmentMigrationPreservesEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE node_assignments; DROP INDEX generations_by_origin; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 15;"); err != nil {
+	if _, err := db.Exec("DROP TABLE node_assignments; DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 15;"); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)

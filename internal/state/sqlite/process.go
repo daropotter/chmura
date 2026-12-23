@@ -162,7 +162,7 @@ func (s *Store) GetProcess(ctx context.Context, scope, slot, generation string) 
 func checkKeptGeneration(ctx context.Context, tx *sql.Tx, head state.Generation, id string) error {
 	var kept bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations g WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?
-		AND (g.id = ? OR EXISTS (SELECT 1 FROM node_assignments a WHERE a.scope = g.scope AND a.slot_id = g.slot_id AND a.generation_id = g.id))
+		AND (g.id = ? OR `+generationIsAssigned+`)
 		AND NOT `+generationMustStop+`)`, head.Scope, head.SlotID, id, head.ID).Scan(&kept); err != nil {
 		return fmt.Errorf("read kept generation: %w", err)
 	}

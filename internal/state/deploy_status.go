@@ -14,8 +14,10 @@ type ProjectDeployStatus struct {
 	Earlier []EarlierVersionStatus
 }
 
-// EarlierVersionStatus describes a version that was ready and that its slot
-// keeps, because no newer version of that slot has become ready.
+// EarlierVersionStatus describes a version that was ready and that the project
+// keeps, because no newer version has become ready or because no node was told to
+// stop it. Its slot differs from the current deploy's when that deploy renamed the
+// application.
 type EarlierVersionStatus struct {
 	SlotID          string
 	RevisionID      string

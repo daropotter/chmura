@@ -19,12 +19,14 @@ type slotHistory struct {
 	store   *sqlite.Store
 	project state.Project
 	node    state.Node
+	slot    string
+	last    state.RevisionSelection
 }
 
 func newSlotHistory(t *testing.T, path string) *slotHistory {
 	store := openStore(t, path)
 	declaration, _, _ := enrollmentFixture(t, store)
-	return &slotHistory{t: t, store: store, node: enrolledNode(t, store, declaration.ClusterID, "a"), project: registeredProject(t, store, "production", "shop")}
+	return &slotHistory{t: t, slot: "web/0", store: store, node: enrolledNode(t, store, declaration.ClusterID, "a"), project: registeredProject(t, store, "production", "shop")}
 }
 
 func (h *slotHistory) deploy(id string, base int64) {
@@ -37,20 +39,20 @@ func (h *slotHistory) deploy(id string, base int64) {
 }
 
 func (h *slotHistory) observe(id string, ready bool) error {
-	_, _, err := h.store.RecordProcess(context.Background(), state.ProcessObservation{Scope: h.project.ID, SlotID: "web/0", GenerationID: id,
+	_, _, err := h.store.RecordProcess(context.Background(), state.ProcessObservation{Scope: h.project.ID, SlotID: h.slot, GenerationID: id,
 		IdempotencyKey: map[bool]string{false: "bind", true: "ready"}[ready], Identity: []byte("process-" + id), StartedAt: historyStart, EverReady: ready})
 	return err
 }
 
 func (h *slotHistory) fail(id string, cause state.ProcessTerminalCause) error {
-	_, _, err := h.store.RecordProcessTerminal(context.Background(), state.ProcessTerminalObservation{Scope: h.project.ID, SlotID: "web/0", GenerationID: id,
+	_, _, err := h.store.RecordProcessTerminal(context.Background(), state.ProcessTerminalObservation{Scope: h.project.ID, SlotID: h.slot, GenerationID: id,
 		IdempotencyKey: "end", Identity: []byte("process-" + id), StartedAt: historyStart,
 		Terminal: state.ProcessTerminal{Cause: cause, OccurredAt: historyStart.Add(time.Minute), Evidence: []byte("{}")}})
 	return err
 }
 
 func (h *slotHistory) restart(previous, id string) error {
-	_, err := h.store.RestartAssigned(context.Background(), state.RestartAssignedRequest{NodeID: h.node.ID, Scope: h.project.ID, SlotID: "web/0",
+	_, err := h.store.RestartAssigned(context.Background(), state.RestartAssignedRequest{NodeID: h.node.ID, Scope: h.project.ID, SlotID: h.slot,
 		PreviousGenerationID: previous, OperationID: id, Intent: []byte("intent-" + id)})
 	return err
 }
@@ -191,7 +193,7 @@ func TestOriginMigrationFollowsEarlierRestarts(t *testing.T) {
 	defer db.Close()
 	// Schema 19 retired a pending restart as soon as an update was admitted.
 	_, err = db.Exec(`UPDATE node_assignments SET stopped_at = '2026-12-23T12:00:00Z' WHERE generation_id = 'one-again';
-		DROP INDEX generations_by_origin; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 19;`)
+		DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 19;`)
 	h.must(err)
 	h.store = openStore(t, path)
 	h.expect("after the upgrade", []string{"one-again", "two"}, nil, nil)

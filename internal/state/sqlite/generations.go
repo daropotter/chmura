@@ -119,10 +119,15 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 			return state.Generation{}, false, err
 		}
 	}
-	generation, err := scanGeneration(tx.QueryRowContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent, origin_version)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE((SELECT origin_version FROM generations WHERE scope = ?1 AND slot_id = ?2 AND id = ?8), ?6))
+	var deployVersion any
+	if deploy != nil {
+		deployVersion = deploy.RevisionVersion
+	}
+	generation, err := scanGeneration(tx.QueryRowContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent, origin_version, deploy_version)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE((SELECT origin_version FROM generations WHERE scope = ?1 AND slot_id = ?2 AND id = ?8), ?6),
+			COALESCE(?9, (SELECT deploy_version FROM generations WHERE scope = ?1 AND slot_id = ?2 AND id = ?8)))
 		ON CONFLICT DO NOTHING RETURNING `+generationColumns,
-		request.Scope, request.SlotID, request.ID, request.OperationID, keyHash, request.ExpectedVersion+1, request.Intent, restartPrevious))
+		request.Scope, request.SlotID, request.ID, request.OperationID, keyHash, request.ExpectedVersion+1, request.Intent, restartPrevious, deployVersion))
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.Generation{}, false, state.ErrConflict
 	}
@@ -140,6 +145,40 @@ func (s *Store) CurrentGeneration(ctx context.Context, scope, slot string) (stat
 	return generationResult(s.db.QueryRowContext(ctx, currentGenerationQuery, scope, slot))
 }
 
+// ListCurrentGenerations returns the latest admitted generation of every slot
+// in the scope, also of slots that the current deploy does not use.
+func (s *Store) ListCurrentGenerations(ctx context.Context, scope string) ([]state.Generation, error) {
+	return s.listGenerations(ctx, scope, `g.version = (SELECT MAX(version) FROM generations WHERE scope = g.scope AND slot_id = g.slot_id)`)
+}
+
+func (s *Store) listGenerations(ctx context.Context, scope, condition string) ([]state.Generation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+generationColumns+` FROM generations g WHERE scope = ? AND `+condition+` ORDER BY slot_id`, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list generations: %w", err)
+	}
+	defer rows.Close()
+	var generations []state.Generation
+	for rows.Next() {
+		generation, err := scanGeneration(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read listed generation: %w", err)
+		}
+		generations = append(generations, generation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list generations: %w", err)
+	}
+	return generations, nil
+}
+
+// ListRenamedWithoutNode returns the generations that a deploy under another
+// application name replaces, but that no node was given. Earlier releases left
+// them when the server itself had started the application. The search for another
+// name may read all newer deploys, so it comes last.
+func (s *Store) ListRenamedWithoutNode(ctx context.Context, scope string) ([]state.Generation, error) {
+	return s.listGenerations(ctx, scope, `NOT `+generationIsAssigned+` AND NOT `+generationIsReplaced+` AND `+applicationIsRenamed)
+}
+
 // GetGeneration reads immutable history within the already authorized scope/slot.
 func (s *Store) GetGeneration(ctx context.Context, scope, slot, id string) (state.Generation, error) {
 	return generationResult(s.db.QueryRowContext(ctx, `SELECT `+generationColumns+` FROM generations WHERE scope = ? AND slot_id = ? AND id = ?`, scope, slot, id))
@@ -152,7 +191,7 @@ const currentGenerationQuery = `SELECT ` + generationColumns + ` FROM generation
 // from the latest one after an earlier version restarted during an update.
 const desiredGenerationQuery = `SELECT ` + generationColumns + ` FROM generations WHERE scope = ? AND slot_id = ? ORDER BY origin_version DESC, version DESC LIMIT 1`
 
-func scanGeneration(row *sql.Row) (state.Generation, error) {
+func scanGeneration(row interface{ Scan(...any) error }) (state.Generation, error) {
 	var generation state.Generation
 	err := row.Scan(&generation.Scope, &generation.SlotID, &generation.ID, &generation.OperationID, &generation.Version, &generation.Intent)
 	return generation, err

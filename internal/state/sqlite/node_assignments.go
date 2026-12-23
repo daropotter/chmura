@@ -94,6 +94,10 @@ func (s *Store) GetNodeAssignment(ctx context.Context, nodeID string, version in
 // generation with all its restarts: they share origin_version. Versions follow
 // each other by origin_version, and the runs of one version by version. A later
 // run of an earlier version therefore never replaces a later version.
+//
+// A project has one application, and its slot is named after it. A deploy that
+// renames the application therefore continues in another slot, and deploy_version
+// orders the versions of different slots.
 const (
 	// A newer version, or a restart of the same one, took over.
 	generationIsReplaced = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
@@ -102,10 +106,15 @@ const (
 		AND later.origin_version = g.origin_version AND later.version > g.version)`
 	versionWasReady = `EXISTS (SELECT 1 FROM generations run JOIN generation_processes p ON p.scope = run.scope AND p.slot_id = run.slot_id AND p.generation_id = run.id
 		WHERE run.scope = g.scope AND run.slot_id = g.slot_id AND run.origin_version = g.origin_version AND p.ever_ready = 1)`
-	newerVersionExists = `EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
-		AND later.origin_version > g.origin_version)`
-	newerVersionWasReady = `EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
-		WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.origin_version > g.origin_version AND p.ever_ready = 1)`
+	newerVersionExists = `(EXISTS (SELECT 1 FROM generations later WHERE later.scope = g.scope AND later.slot_id = g.slot_id
+		AND later.origin_version > g.origin_version) OR ` + applicationIsRenamed + `)`
+	applicationIsRenamed = `EXISTS (SELECT 1 FROM generations renamed WHERE renamed.scope = g.scope
+		AND renamed.deploy_version > g.deploy_version AND renamed.slot_id <> g.slot_id)`
+	generationIsAssigned = `EXISTS (SELECT 1 FROM node_assignments a WHERE a.scope = g.scope AND a.slot_id = g.slot_id AND a.generation_id = g.id)`
+	newerVersionWasReady = `(EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
+		WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.origin_version > g.origin_version AND p.ever_ready = 1)
+		OR EXISTS (SELECT 1 FROM generations renamed JOIN generation_processes p ON p.scope = renamed.scope AND p.slot_id = renamed.slot_id AND p.generation_id = renamed.id
+		WHERE renamed.scope = g.scope AND renamed.deploy_version > g.deploy_version AND renamed.slot_id <> g.slot_id AND p.ever_ready = 1))`
 	generationIsCanceled = `EXISTS (SELECT 1 FROM operations o WHERE o.id = g.operation_id AND o.status = 'canceled')`
 	generationFailed     = `EXISTS (SELECT 1 FROM process_terminals t JOIN generation_processes p USING (scope, slot_id, generation_id)
 		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
@@ -116,7 +125,7 @@ const (
 		JOIN node_assignments e ON e.scope = earlier.scope AND e.slot_id = earlier.slot_id AND e.generation_id = earlier.id
 		WHERE earlier.scope = g.scope AND earlier.slot_id = g.slot_id AND earlier.origin_version = g.origin_version
 		AND earlier.version < g.version AND e.stopped_at IS NULL)`
-	// A slot keeps its newest version and the newest one that was ever ready, so
+	// A project keeps its newest version and the newest one that was ever ready, so
 	// a version that works is given up only for one that works. A version stops
 	// earlier when its deploy was canceled before it was ready. Of one version
 	// only the latest run stays, and none that missed its startup deadline. A

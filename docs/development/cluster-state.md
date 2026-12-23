@@ -179,11 +179,24 @@ assignments when its configuration
 A version is a deploy's generation together with all its restarts. Schema
 version 20 records this as `origin_version`, the slot version of the deploy.
 
-A slot keeps two versions at most: the newest one and the newest one that was
+A project keeps two versions at most: the newest one and the newest one that was
 ever ready. During an update both run, which is the `surge` replacement mode.
 The node supervises both, and either is restarted when it fails. After a failed
 update the earlier version keeps running, or its pending restart continues. It
 is given up only when a newer version becomes ready.
+
+A project has one application, and its slot is named after it. A deploy that
+renames the application therefore continues in another slot, and the same rules
+hold across both. Schema version 22 records `deploy_version`, the project's
+revision version of the deploy, because slot versions count separately in each
+slot.
+
+An earlier release may have left an application running under its old name. After
+the upgrade its node stops it, if the newer one was ever ready. If the server
+itself had started it, no node has it yet. A server with `agent-node-id` then
+assigns it to that node when it starts, together with the current application, so
+that both are supervised. Without `agent-node-id` nothing can stop it, so
+`chmura status` still lists it if it was ever ready.
 
 A new version that missed its startup deadline must stop, and so must one whose
 deploy was canceled before it was ready. One that exited has nothing to stop,

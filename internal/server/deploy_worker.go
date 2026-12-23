@@ -22,6 +22,7 @@ type DeployWorkerStore interface {
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
 	GetGeneration(context.Context, string, string, string) (state.Generation, error)
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
+	ListCurrentGenerations(context.Context, string) ([]state.Generation, error)
 	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
 	AssignGeneration(context.Context, state.AssignGenerationRequest) (state.NodeAssignment, bool, error)
 	ListRestartCandidates(context.Context, string) ([]state.RestartCandidate, error)
@@ -135,13 +136,14 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		instance.Plan = prepared.Plan
 		request.Instance, request.SlotID, request.GenerationID = instance, prepared.Plan.ApplicationName+"/0", item.Selection.OperationID
 		if w.AgentNodeID == "" {
-			// The server runs a first version, but it cannot retire a replaced one.
-			_, err := w.Store.CurrentGeneration(ctx, item.Project.ID, request.SlotID)
-			if err == nil {
-				return w.failPreflight(ctx, item, state.DeployAgentNodeRequired)
-			}
-			if !errors.Is(err, state.ErrNotFound) {
+			// The server runs a first version, but it cannot retire a replaced
+			// one. The application may have had another name.
+			earlier, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
+			if err != nil {
 				return err
+			}
+			if len(earlier) > 0 {
+				return w.failPreflight(ctx, item, state.DeployAgentNodeRequired)
 			}
 		}
 	}
@@ -178,6 +180,7 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 // prepareReplacement selects the slot version that the deploy replaces. The
 // node keeps it running until the new version is ready and then stops it, so
 // it must be assigned as well, even if the server itself started it earlier.
+// That includes the slots of names that the application had before.
 func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.DeployOwnerRequest) error {
 	project := request.Start.ProjectID
 	admitted, err := w.Store.GetGeneration(ctx, project, request.SlotID, request.GenerationID)
@@ -188,19 +191,20 @@ func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.Deplo
 	if !errors.Is(err, state.ErrNotFound) {
 		return fmt.Errorf("read the admitted version: %w", err)
 	}
-	head, err := w.Store.CurrentGeneration(ctx, project, request.SlotID)
-	if errors.Is(err, state.ErrNotFound) {
-		return nil
-	}
+	heads, err := w.Store.ListCurrentGenerations(ctx, project)
 	if err != nil {
-		return fmt.Errorf("read the version to replace: %w", err)
+		return fmt.Errorf("read the versions to replace: %w", err)
 	}
-	request.ReplacedVersion = head.Version
-	_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: project,
-		SlotID: head.SlotID, GenerationID: head.ID})
-	// A conflict means that another node already runs it and will stop it.
-	if err != nil && !errors.Is(err, state.ErrConflict) {
-		return fmt.Errorf("assign the version to replace: %w", err)
+	for _, head := range heads {
+		if head.SlotID == request.SlotID {
+			request.ReplacedVersion = head.Version
+		}
+		_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: project,
+			SlotID: head.SlotID, GenerationID: head.ID})
+		// A conflict means that another node already runs it and will stop it.
+		if err != nil && !errors.Is(err, state.ErrConflict) {
+			return fmt.Errorf("assign the version to replace: %w", err)
+		}
 	}
 	return nil
 }
