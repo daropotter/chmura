@@ -322,13 +322,28 @@ func (s *assignedStore) RecordDeployProcess(ctx context.Context, _ state.DeployG
 	return *s.process, true, nil
 }
 
-func (s *assignedStore) RecordStartupFailure(ctx context.Context, failure state.ProcessTerminalObservation) error {
-	cause := agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT
-	if failure.Terminal.Cause == state.ProcessStartupTimeout {
-		cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT
+func (s *assignedStore) RecordTerminal(ctx context.Context, failure state.ProcessTerminalObservation) error {
+	report := &agentv1.AssignmentReport{Version: s.version, ProcessIdentity: failure.Identity, StartedAt: timestamppb.New(failure.StartedAt)}
+	occurred, evidence := timestamppb.New(failure.Terminal.OccurredAt), failure.Terminal.Evidence
+	if s.process != nil && s.process.EverReady {
+		cause := agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT
+		if failure.Terminal.Cause == state.ProcessUnhealthy {
+			cause = agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY
+		}
+		report.EverReady = true
+		report.ProcessFailure = &agentv1.ProcessFailure{Cause: cause, OccurredAt: occurred, Evidence: evidence}
+	} else {
+		cause := agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT
+		if failure.Terminal.Cause == state.ProcessStartupTimeout {
+			cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT
+		}
+		report.StartupFailure = &agentv1.StartupFailure{Cause: cause, OccurredAt: occurred, Evidence: evidence}
 	}
-	return s.report(ctx, &agentv1.AssignmentReport{Version: s.version, ProcessIdentity: failure.Identity, StartedAt: timestamppb.New(failure.StartedAt),
-		StartupFailure: &agentv1.StartupFailure{Cause: cause, OccurredAt: timestamppb.New(failure.Terminal.OccurredAt), Evidence: failure.Terminal.Evidence}})
+	if err := s.report(ctx, report); err != nil {
+		return err
+	}
+	s.process.Terminal = &failure.Terminal
+	return nil
 }
 
 func (s *assignedStore) report(ctx context.Context, report *agentv1.AssignmentReport) error {

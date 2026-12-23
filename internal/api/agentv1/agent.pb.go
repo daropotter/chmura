@@ -22,6 +22,58 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ProcessFailureCause tells how a process failed after it had been ready.
+type ProcessFailureCause int32
+
+const (
+	ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNSPECIFIED ProcessFailureCause = 0
+	// The process exited, with any exit code.
+	ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT ProcessFailureCause = 1
+	// The process still runs, but its healthy rule failed.
+	ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY ProcessFailureCause = 2
+)
+
+// Enum value maps for ProcessFailureCause.
+var (
+	ProcessFailureCause_name = map[int32]string{
+		0: "PROCESS_FAILURE_CAUSE_UNSPECIFIED",
+		1: "PROCESS_FAILURE_CAUSE_RUNTIME_EXIT",
+		2: "PROCESS_FAILURE_CAUSE_UNHEALTHY",
+	}
+	ProcessFailureCause_value = map[string]int32{
+		"PROCESS_FAILURE_CAUSE_UNSPECIFIED":  0,
+		"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT": 1,
+		"PROCESS_FAILURE_CAUSE_UNHEALTHY":    2,
+	}
+)
+
+func (x ProcessFailureCause) Enum() *ProcessFailureCause {
+	p := new(ProcessFailureCause)
+	*p = x
+	return p
+}
+
+func (x ProcessFailureCause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProcessFailureCause) Descriptor() protoreflect.EnumDescriptor {
+	return file_chmura_agent_v1_agent_proto_enumTypes[0].Descriptor()
+}
+
+func (ProcessFailureCause) Type() protoreflect.EnumType {
+	return &file_chmura_agent_v1_agent_proto_enumTypes[0]
+}
+
+func (x ProcessFailureCause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProcessFailureCause.Descriptor instead.
+func (ProcessFailureCause) EnumDescriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
+
 // StartupFailureCause tells how a process failed to start.
 type StartupFailureCause int32
 
@@ -58,11 +110,11 @@ func (x StartupFailureCause) String() string {
 }
 
 func (StartupFailureCause) Descriptor() protoreflect.EnumDescriptor {
-	return file_chmura_agent_v1_agent_proto_enumTypes[0].Descriptor()
+	return file_chmura_agent_v1_agent_proto_enumTypes[1].Descriptor()
 }
 
 func (StartupFailureCause) Type() protoreflect.EnumType {
-	return &file_chmura_agent_v1_agent_proto_enumTypes[0]
+	return &file_chmura_agent_v1_agent_proto_enumTypes[1]
 }
 
 func (x StartupFailureCause) Number() protoreflect.EnumNumber {
@@ -71,7 +123,7 @@ func (x StartupFailureCause) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StartupFailureCause.Descriptor instead.
 func (StartupFailureCause) EnumDescriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{1}
 }
 
 // HandshakeRequest carries facts the agent reports about itself.
@@ -754,6 +806,8 @@ type AssignmentReport struct {
 	EverReady bool `protobuf:"varint,4,opt,name=ever_ready,json=everReady,proto3" json:"ever_ready,omitempty"`
 	// Set when the process failed before it was ever ready.
 	StartupFailure *StartupFailure `protobuf:"bytes,5,opt,name=startup_failure,json=startupFailure,proto3" json:"startup_failure,omitempty"`
+	// Set when the process failed after it had been ready.
+	ProcessFailure *ProcessFailure `protobuf:"bytes,6,opt,name=process_failure,json=processFailure,proto3" json:"process_failure,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -823,6 +877,76 @@ func (x *AssignmentReport) GetStartupFailure() *StartupFailure {
 	return nil
 }
 
+func (x *AssignmentReport) GetProcessFailure() *ProcessFailure {
+	if x != nil {
+		return x.ProcessFailure
+	}
+	return nil
+}
+
+// ProcessFailure is verified evidence that a process that had been ready no
+// longer works.
+type ProcessFailure struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Cause      ProcessFailureCause    `protobuf:"varint,1,opt,name=cause,proto3,enum=chmura.agent.v1.ProcessFailureCause" json:"cause,omitempty"`
+	OccurredAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	// Canonical engine evidence, without secrets.
+	Evidence      []byte `protobuf:"bytes,3,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProcessFailure) Reset() {
+	*x = ProcessFailure{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProcessFailure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProcessFailure) ProtoMessage() {}
+
+func (x *ProcessFailure) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProcessFailure.ProtoReflect.Descriptor instead.
+func (*ProcessFailure) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ProcessFailure) GetCause() ProcessFailureCause {
+	if x != nil {
+		return x.Cause
+	}
+	return ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNSPECIFIED
+}
+
+func (x *ProcessFailure) GetOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return nil
+}
+
+func (x *ProcessFailure) GetEvidence() []byte {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
 // StartupFailure is verified evidence that a process will not become ready.
 type StartupFailure struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
@@ -836,7 +960,7 @@ type StartupFailure struct {
 
 func (x *StartupFailure) Reset() {
 	*x = StartupFailure{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -848,7 +972,7 @@ func (x *StartupFailure) String() string {
 func (*StartupFailure) ProtoMessage() {}
 
 func (x *StartupFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -861,7 +985,7 @@ func (x *StartupFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupFailure.ProtoReflect.Descriptor instead.
 func (*StartupFailure) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StartupFailure) GetCause() StartupFailureCause {
@@ -899,7 +1023,7 @@ type AssignmentReportResult struct {
 
 func (x *AssignmentReportResult) Reset() {
 	*x = AssignmentReportResult{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1035,7 @@ func (x *AssignmentReportResult) String() string {
 func (*AssignmentReportResult) ProtoMessage() {}
 
 func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1048,7 @@ func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentReportResult.ProtoReflect.Descriptor instead.
 func (*AssignmentReportResult) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AssignmentReportResult) GetVersion() int64 {
@@ -986,7 +1110,7 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1d\n" +
 	"\n" +
 	"ever_ready\x18\x03 \x01(\bR\teverReady\x12\x16\n" +
-	"\x06failed\x18\x04 \x01(\bR\x06failed\"\xfb\x01\n" +
+	"\x06failed\x18\x04 \x01(\bR\x06failed\"\xc5\x02\n" +
 	"\x10AssignmentReport\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12)\n" +
 	"\x10process_identity\x18\x02 \x01(\fR\x0fprocessIdentity\x129\n" +
@@ -994,7 +1118,13 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"started_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1d\n" +
 	"\n" +
 	"ever_ready\x18\x04 \x01(\bR\teverReady\x12H\n" +
-	"\x0fstartup_failure\x18\x05 \x01(\v2\x1f.chmura.agent.v1.StartupFailureR\x0estartupFailure\"\xa5\x01\n" +
+	"\x0fstartup_failure\x18\x05 \x01(\v2\x1f.chmura.agent.v1.StartupFailureR\x0estartupFailure\x12H\n" +
+	"\x0fprocess_failure\x18\x06 \x01(\v2\x1f.chmura.agent.v1.ProcessFailureR\x0eprocessFailure\"\xa5\x01\n" +
+	"\x0eProcessFailure\x12:\n" +
+	"\x05cause\x18\x01 \x01(\x0e2$.chmura.agent.v1.ProcessFailureCauseR\x05cause\x12;\n" +
+	"\voccurred_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"occurredAt\x12\x1a\n" +
+	"\bevidence\x18\x03 \x01(\fR\bevidence\"\xa5\x01\n" +
 	"\x0eStartupFailure\x12:\n" +
 	"\x05cause\x18\x01 \x01(\x0e2$.chmura.agent.v1.StartupFailureCauseR\x05cause\x12;\n" +
 	"\voccurred_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
@@ -1002,7 +1132,11 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\bevidence\x18\x03 \x01(\fR\bevidence\"N\n" +
 	"\x16AssignmentReportResult\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1a\n" +
-	"\brecorded\x18\x02 \x01(\bR\brecorded*\x87\x01\n" +
+	"\brecorded\x18\x02 \x01(\bR\brecorded*\x89\x01\n" +
+	"\x13ProcessFailureCause\x12%\n" +
+	"!PROCESS_FAILURE_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT\x10\x01\x12#\n" +
+	"\x1fPROCESS_FAILURE_CAUSE_UNHEALTHY\x10\x02*\x87\x01\n" +
 	"\x13StartupFailureCause\x12%\n" +
 	"!STARTUP_FAILURE_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"STARTUP_FAILURE_CAUSE_RUNTIME_EXIT\x10\x01\x12!\n" +
@@ -1023,49 +1157,54 @@ func file_chmura_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_chmura_agent_v1_agent_proto_rawDescData
 }
 
-var file_chmura_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_chmura_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_chmura_agent_v1_agent_proto_goTypes = []any{
-	(StartupFailureCause)(0),       // 0: chmura.agent.v1.StartupFailureCause
-	(*HandshakeRequest)(nil),       // 1: chmura.agent.v1.HandshakeRequest
-	(*HandshakeResponse)(nil),      // 2: chmura.agent.v1.HandshakeResponse
-	(*SessionRequest)(nil),         // 3: chmura.agent.v1.SessionRequest
-	(*SessionResponse)(nil),        // 4: chmura.agent.v1.SessionResponse
-	(*Heartbeat)(nil),              // 5: chmura.agent.v1.Heartbeat
-	(*HeartbeatAck)(nil),           // 6: chmura.agent.v1.HeartbeatAck
-	(*DesiredState)(nil),           // 7: chmura.agent.v1.DesiredState
-	(*RetirementReport)(nil),       // 8: chmura.agent.v1.RetirementReport
-	(*Assignment)(nil),             // 9: chmura.agent.v1.Assignment
-	(*RecordedProcess)(nil),        // 10: chmura.agent.v1.RecordedProcess
-	(*AssignmentReport)(nil),       // 11: chmura.agent.v1.AssignmentReport
-	(*StartupFailure)(nil),         // 12: chmura.agent.v1.StartupFailure
-	(*AssignmentReportResult)(nil), // 13: chmura.agent.v1.AssignmentReportResult
-	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
+	(ProcessFailureCause)(0),       // 0: chmura.agent.v1.ProcessFailureCause
+	(StartupFailureCause)(0),       // 1: chmura.agent.v1.StartupFailureCause
+	(*HandshakeRequest)(nil),       // 2: chmura.agent.v1.HandshakeRequest
+	(*HandshakeResponse)(nil),      // 3: chmura.agent.v1.HandshakeResponse
+	(*SessionRequest)(nil),         // 4: chmura.agent.v1.SessionRequest
+	(*SessionResponse)(nil),        // 5: chmura.agent.v1.SessionResponse
+	(*Heartbeat)(nil),              // 6: chmura.agent.v1.Heartbeat
+	(*HeartbeatAck)(nil),           // 7: chmura.agent.v1.HeartbeatAck
+	(*DesiredState)(nil),           // 8: chmura.agent.v1.DesiredState
+	(*RetirementReport)(nil),       // 9: chmura.agent.v1.RetirementReport
+	(*Assignment)(nil),             // 10: chmura.agent.v1.Assignment
+	(*RecordedProcess)(nil),        // 11: chmura.agent.v1.RecordedProcess
+	(*AssignmentReport)(nil),       // 12: chmura.agent.v1.AssignmentReport
+	(*ProcessFailure)(nil),         // 13: chmura.agent.v1.ProcessFailure
+	(*StartupFailure)(nil),         // 14: chmura.agent.v1.StartupFailure
+	(*AssignmentReportResult)(nil), // 15: chmura.agent.v1.AssignmentReportResult
+	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
 }
 var file_chmura_agent_v1_agent_proto_depIdxs = []int32{
-	5,  // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
-	11, // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
-	8,  // 2: chmura.agent.v1.SessionRequest.retirement_report:type_name -> chmura.agent.v1.RetirementReport
-	6,  // 3: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
-	7,  // 4: chmura.agent.v1.SessionResponse.desired_state:type_name -> chmura.agent.v1.DesiredState
-	13, // 5: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
-	9,  // 6: chmura.agent.v1.DesiredState.assignments:type_name -> chmura.agent.v1.Assignment
-	9,  // 7: chmura.agent.v1.DesiredState.retirements:type_name -> chmura.agent.v1.Assignment
-	10, // 8: chmura.agent.v1.Assignment.recorded_process:type_name -> chmura.agent.v1.RecordedProcess
-	14, // 9: chmura.agent.v1.RecordedProcess.started_at:type_name -> google.protobuf.Timestamp
-	14, // 10: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
-	12, // 11: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
-	0,  // 12: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
-	14, // 13: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
-	1,  // 14: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
-	3,  // 15: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
-	2,  // 16: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
-	4,  // 17: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	6,  // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
+	12, // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
+	9,  // 2: chmura.agent.v1.SessionRequest.retirement_report:type_name -> chmura.agent.v1.RetirementReport
+	7,  // 3: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
+	8,  // 4: chmura.agent.v1.SessionResponse.desired_state:type_name -> chmura.agent.v1.DesiredState
+	15, // 5: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
+	10, // 6: chmura.agent.v1.DesiredState.assignments:type_name -> chmura.agent.v1.Assignment
+	10, // 7: chmura.agent.v1.DesiredState.retirements:type_name -> chmura.agent.v1.Assignment
+	11, // 8: chmura.agent.v1.Assignment.recorded_process:type_name -> chmura.agent.v1.RecordedProcess
+	16, // 9: chmura.agent.v1.RecordedProcess.started_at:type_name -> google.protobuf.Timestamp
+	16, // 10: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
+	14, // 11: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
+	13, // 12: chmura.agent.v1.AssignmentReport.process_failure:type_name -> chmura.agent.v1.ProcessFailure
+	0,  // 13: chmura.agent.v1.ProcessFailure.cause:type_name -> chmura.agent.v1.ProcessFailureCause
+	16, // 14: chmura.agent.v1.ProcessFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	1,  // 15: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
+	16, // 16: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	2,  // 17: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
+	4,  // 18: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
+	3,  // 19: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
+	5,  // 20: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
+	19, // [19:21] is the sub-list for method output_type
+	17, // [17:19] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_chmura_agent_v1_agent_proto_init() }
@@ -1088,8 +1227,8 @@ func file_chmura_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chmura_agent_v1_agent_proto_rawDesc), len(file_chmura_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   13,
+			NumEnums:      2,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -63,6 +63,23 @@ func (r *nodeRuntime) images() []string {
 	return images
 }
 
+// crash ends the process of every running instance.
+func (r *nodeRuntime) crash() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, stored := range r.pods {
+		pod := stored.DeepCopy()
+		container := &pod.Status.ContainerStatuses[0]
+		if container.State.Running == nil {
+			continue
+		}
+		pod.ResourceVersion, pod.Status.Phase = pod.ResourceVersion+"1", corev1.PodFailed
+		container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: container.ContainerID,
+			StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.Now(), ExitCode: 1, Reason: "Error"}}
+		r.pods[name] = pod
+	}
+}
+
 func (r *nodeRuntime) forgetAll() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -122,7 +139,18 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			_ = json.NewEncoder(w).Encode(&pod)
 		case r.URL.Query().Get("watch") == "true":
 			w.(http.Flusher).Flush()
-			<-r.Context().Done()
+			name, seen := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name="), r.URL.Query().Get("resourceVersion")
+			for r.Context().Err() == nil {
+				runtime.mu.Lock()
+				pod := runtime.pods[name].DeepCopy()
+				runtime.mu.Unlock()
+				if pod != nil && pod.ResourceVersion != seen {
+					seen = pod.ResourceVersion
+					_ = json.NewEncoder(w).Encode(map[string]any{"type": "MODIFIED", "object": pod})
+					w.(http.Flusher).Flush()
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 		case r.Method == http.MethodGet && stored != nil:
 			_ = json.NewEncoder(w).Encode(stored)
 		case r.Method == http.MethodGet || r.Method == http.MethodDelete && stored == nil:
@@ -172,13 +200,20 @@ type assignedDeploy struct {
 	operation string
 	ready     atomic.Bool
 	passed    atomic.Int32 // readiness checks answered while ready
+	wedged    atomic.Bool  // the healthy check fails while the process runs
 }
 
 func assignDeploy(t *testing.T, fixture enrolledAgentFixture) *assignedDeploy {
 	t.Helper()
 	ctx := context.Background()
 	deploy := &assignedDeploy{}
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthy" {
+			if deploy.wedged.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
 		if !deploy.ready.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -200,7 +235,7 @@ func assignDeploy(t *testing.T, fixture enrolledAgentFixture) *assignedDeploy {
 		t.Fatal(err)
 	}
 	image := "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)
-	manifest := fmt.Appendf(nil, "version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n        interval: 50ms\n",
+	manifest := fmt.Appendf(nil, "version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /ready}\n        interval: 50ms\n      healthy:\n        unhealthy-failures: 2\n        check:\n          http: {port: web, path: /healthy}\n          interval: 50ms\n",
 		image, app.Listener.Addr().(*net.TCPAddr).Port)
 	accepted, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{SpaceID: space.ID, ProjectID: project.ID, IdempotencyKey: "deploy", Manifest: manifest})
 	if err != nil {
@@ -434,5 +469,57 @@ func TestAgentStopsAVersionThatNeverReportedItsProcess(t *testing.T) {
 	deploy.awaitNoRetirements(t, fixture.nodeID)
 	if left := runtime.count(); left != 0 {
 		t.Fatalf("an instance unknown to the server was left running: %d", left)
+	}
+}
+
+func TestAgentReportsAFailureAfterReadiness(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		fail  func(*nodeRuntime, *assignedDeploy)
+		away  bool // the agent is down when the process fails
+		cause state.ProcessTerminalCause
+	}{
+		{"exit", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.crash() }, false, state.ProcessExited},
+		{"exit while the agent is down", func(runtime *nodeRuntime, _ *assignedDeploy) { runtime.crash() }, true, state.ProcessExited},
+		{"failed healthy rule", func(_ *nodeRuntime, deploy *assignedDeploy) { deploy.wedged.Store(true) }, false, state.ProcessUnhealthy},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			deploy := assignDeploy(t, fixture)
+			deploy.ready.Store(true)
+			_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			finished := deploy.await(t, state.OperationSucceeded)
+			stillRunning(t, done, 500*time.Millisecond, "supervising agent")
+			if process, err := deploy.store.GetProcess(ctx, deploy.projectID, "web/0", deploy.operation); err != nil || process.Terminal != nil {
+				t.Fatalf("a working process was reported as failed: %+v, %v", process.Terminal, err)
+			}
+			if test.away {
+				stop()
+				awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+			}
+			test.fail(runtime, deploy)
+			if test.away {
+				startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				process, err := deploy.store.GetProcess(ctx, deploy.projectID, "web/0", deploy.operation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if process.Terminal != nil {
+					if process.Terminal.Cause != test.cause || !process.EverReady {
+						t.Fatalf("the failure was recorded as %+v, want %s after readiness", process.Terminal, test.cause)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the agent did not report that the process failed")
+				}
+			}
+			if again := deploy.await(t, state.OperationSucceeded); again.Version != finished.Version {
+				t.Fatal("a later failure changed the finished deploy")
+			}
+		})
 	}
 }

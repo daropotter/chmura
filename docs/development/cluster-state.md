@@ -310,8 +310,14 @@ For each retirement the agent deletes the instance, with its graceful shutdown
 period, and reports once it is gone. It deletes only an instance that matches
 the admitted intent. This also covers an instance that the server never heard
 about. Work that is in neither list is no longer supervised, but its process
-keeps running until the server retires it. After first readiness the agent does
-not watch the process. That is later work.
+keeps running until the server retires it.
+
+After first readiness the agent supervises the process. It reports when the
+process exits, with any exit code, and when its `healthy` rule fails. A failure
+while the agent was away is found when it returns. `chmura status` shows the
+cause. Losing contact with the k3s API or a missing instance is not proof of a
+failure, so the agent only retries and says so on standard error. Nothing
+restarts a failed process yet.
 
 ### Assignment reports
 
@@ -322,11 +328,13 @@ node and the reported version, so a node can only report its own work.
 
 The server binds the process to the generation. First readiness completes the
 deploy, and a startup failure fails it, with the same durable records as a
-deploy that the server runs itself. The result tells whether the server holds
-the reported facts. Repeating a report is safe, also after the deploy is
-complete, so an agent repeats it when a connection was lost before the result
-arrived. A different process, contradicting facts, and a superseded deploy are
-not recorded. A malformed report ends the session with `InvalidArgument`.
+deploy that the server runs itself. A failure after readiness closes the
+process and does not change the finished deploy. The result tells whether the
+server holds the reported facts. Repeating a report is safe, also after the
+deploy is complete, so an agent repeats it when a connection was lost before
+the result arrived. A different process, contradicting facts, and a superseded
+deploy are not recorded. A malformed report ends the session with
+`InvalidArgument`.
 
 ### Agent reconnection
 

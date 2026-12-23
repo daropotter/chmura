@@ -123,6 +123,26 @@ message AssignmentReport {
   bool ever_ready = 4;
   // Set when the process failed before it was ever ready.
   StartupFailure startup_failure = 5;
+  // Set when the process failed after it had been ready.
+  ProcessFailure process_failure = 6;
+}
+
+// ProcessFailure is verified evidence that a process that had been ready no
+// longer works.
+message ProcessFailure {
+  ProcessFailureCause cause = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+  // Canonical engine evidence, without secrets.
+  bytes evidence = 3;
+}
+
+// ProcessFailureCause tells how a process failed after it had been ready.
+enum ProcessFailureCause {
+  PROCESS_FAILURE_CAUSE_UNSPECIFIED = 0;
+  // The process exited, with any exit code.
+  PROCESS_FAILURE_CAUSE_RUNTIME_EXIT = 1;
+  // The process still runs, but its healthy rule failed.
+  PROCESS_FAILURE_CAUSE_UNHEALTHY = 2;
 }
 
 // StartupFailure is verified evidence that a process will not become ready.

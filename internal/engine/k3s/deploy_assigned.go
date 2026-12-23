@@ -3,44 +3,80 @@ package k3s
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/daropotter/chmura/internal/probe"
 	"github.com/daropotter/chmura/internal/state"
 )
 
 // AssignedDeployStore holds one assigned deploy generation away from the state
-// database. First readiness and a startup failure return only after the control
+// database. First readiness and a terminal failure return only after the control
 // plane acknowledged them. The first process binding may return earlier.
 type AssignedDeployStore interface {
 	deployReadinessStore
-	RecordStartupFailure(context.Context, state.ProcessTerminalObservation) error
+	RecordTerminal(context.Context, state.ProcessTerminalObservation) error
 }
 
-// RunAssignedDeploy creates the instance of an assigned generation, waits for
-// its first readiness, and records readiness or a verified startup failure.
+// RunAssignedDeploy creates the instance of an assigned generation, records its
+// first readiness or a verified startup failure, and then supervises the
+// process until it exits or its healthy rule fails, which it records as well.
 // Repeat it after an error. A process that already failed needs no work. One
-// that was already ready is only acknowledged again, in case the control plane
-// did not finish the deploy, and its instance is never created anew.
+// that was already ready is acknowledged again, in case the control plane did
+// not finish the deploy, and its instance is never created anew.
 func (s Supervisor) RunAssignedDeploy(ctx context.Context, store AssignedDeployStore, selection state.DeployGenerationSelection) error {
 	process, err := store.GetProcess(ctx, selection.ProjectID, selection.SlotID, selection.GenerationID)
-	switch {
-	case errors.Is(err, state.ErrNotFound):
-	case err != nil:
-		return err
-	case process.Terminal != nil:
-		return nil
-	case process.EverReady:
-		_, _, err := store.RecordDeployProcess(ctx, selection, state.ProcessObservation{Scope: process.Scope, SlotID: process.SlotID,
-			GenerationID: process.GenerationID, Identity: process.Identity, StartedAt: process.StartedAt, EverReady: true})
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
 		return err
 	}
-	created, err := (Creator{Client: s.Resolver.Client}).EnsureAdmittedDeploy(ctx, store, selection)
+	if err == nil && process.Terminal != nil {
+		return nil
+	}
+	if err == nil && process.EverReady {
+		if process, _, err = store.RecordDeployProcess(ctx, selection, state.ProcessObservation{Scope: process.Scope, SlotID: process.SlotID,
+			GenerationID: process.GenerationID, Identity: process.Identity, StartedAt: process.StartedAt, EverReady: true}); err != nil {
+			return err
+		}
+	} else {
+		created, err := (Creator{Client: s.Resolver.Client}).EnsureAdmittedDeploy(ctx, store, selection)
+		if err != nil {
+			return err
+		}
+		process, err = s.AwaitDeployReadiness(ctx, store, selection, created.Identity)
+		var startup *deployStartupError
+		if errors.As(err, &startup) {
+			return store.RecordTerminal(ctx, startup.observation)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return s.superviseAssigned(ctx, store, selection, process)
+}
+
+// superviseAssigned watches a process that was ready. A gap in observation is
+// not a failure: it returns as an error, and the next call observes the process
+// again, so a failure during the gap is still found.
+func (s Supervisor) superviseAssigned(ctx context.Context, store AssignedDeployStore, selection state.DeployGenerationSelection, process state.Process) error {
+	instance, err := decodeProcessIdentity(process.Identity)
 	if err != nil {
 		return err
 	}
-	_, err = s.AwaitDeployReadiness(ctx, store, selection, created.Identity)
-	var startup *deployStartupError
-	if errors.As(err, &startup) {
-		return store.RecordStartupFailure(ctx, startup.observation)
+	request, err := LoadDeployInstanceRequest(ctx, store, selection)
+	if err != nil {
+		return err
 	}
-	return err
+	outcome := s.Resume(ctx, store, ResumeRequest{Scope: process.Scope, SlotID: process.SlotID, GenerationID: process.GenerationID,
+		Instance: instance, Plan: request.Plan}, func(probe.Readiness) {})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	terminal, err := PrepareProcessTerminal(ProcessTerminalRequest{Process: process, Instance: instance, Plan: request.Plan,
+		Cause: outcome, IdempotencyKey: "assigned-terminal-v1", ObservedAt: time.Now().UTC()})
+	if errors.Is(err, ErrNoTerminalEvidence) && outcome != nil {
+		return outcome
+	}
+	if err != nil {
+		return err
+	}
+	return store.RecordTerminal(ctx, terminal)
 }

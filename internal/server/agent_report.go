@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
 	"github.com/daropotter/chmura/internal/state"
@@ -21,18 +23,21 @@ type assignmentReportStore interface {
 	GetProcess(context.Context, string, string, string) (state.Process, error)
 	RecordDeployProcess(context.Context, state.DeployGenerationSelection, state.ProcessObservation) (state.Process, bool, error)
 	CompleteDeploy(context.Context, state.DeployCompletion) (state.Operation, bool, error)
+	RecordProcessTerminal(context.Context, state.ProcessTerminalObservation) (state.Process, bool, error)
 }
 
 // processFacts are the observations of one report. Terminal is a failure
-// before first readiness.
+// before first readiness, and failure is one after it.
 type processFacts struct {
 	process   state.ProcessObservation
 	everReady bool
 	terminal  *state.ProcessTerminal
+	failure   *state.ProcessTerminal
 }
 
-// recordAssignmentReport stores what a node observed for its own assignment
-// and completes the deploy once the process is ready or has failed to start.
+// recordAssignmentReport stores what a node observed for its own assignment,
+// completes the deploy once the process is ready or has failed to start, and
+// closes the process when it failed later.
 // Every step is idempotent, so an interrupted report is safe to repeat. The
 // boolean tells whether the server holds the reported facts. An error means
 // that the report could not be decided and must be sent again.
@@ -50,7 +55,21 @@ func recordAssignmentReport(ctx context.Context, store assignmentReportStore, no
 	}
 	generation := assignment.Generation
 	facts.process.Scope, facts.process.SlotID, facts.process.GenerationID = generation.Scope, generation.SlotID, generation.ID
-	err = applyReport(ctx, store, assignment, facts)
+	recorded, err := recordStartup(ctx, store, assignment, facts)
+	if err != nil || !recorded || facts.failure == nil {
+		return recorded, err
+	}
+	_, _, err = store.RecordProcessTerminal(ctx, terminalObservation(facts.process, "agent-terminal-v1", *facts.failure))
+	if errors.Is(err, state.ErrConflict) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// recordStartup stores the process, its first readiness or its startup failure.
+func recordStartup(ctx context.Context, store assignmentReportStore, assignment state.NodeAssignment, facts processFacts) (bool, error) {
+	generation := assignment.Generation
+	err := applyReport(ctx, store, assignment, facts)
 	if err == nil {
 		return true, nil
 	}
@@ -89,13 +108,18 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 			return err
 		}
 	case facts.terminal != nil:
-		completion.Failure = &state.ProcessTerminalObservation{Scope: observation.Scope, SlotID: observation.SlotID, GenerationID: observation.GenerationID,
-			IdempotencyKey: "agent-startup-terminal-v1", Identity: observation.Identity, StartedAt: observation.StartedAt, Terminal: *facts.terminal}
+		failure := terminalObservation(observation, "agent-startup-terminal-v1", *facts.terminal)
+		completion.Failure = &failure
 	default:
 		return nil
 	}
 	_, _, err = store.CompleteDeploy(ctx, completion)
 	return err
+}
+
+func terminalObservation(process state.ProcessObservation, key string, terminal state.ProcessTerminal) state.ProcessTerminalObservation {
+	return state.ProcessTerminalObservation{Scope: process.Scope, SlotID: process.SlotID, GenerationID: process.GenerationID,
+		IdempotencyKey: key, Identity: process.Identity, StartedAt: process.StartedAt, Terminal: terminal}
 }
 
 func (f processFacts) heldBy(stored state.Process) bool {
@@ -115,19 +139,36 @@ func decodeReport(report *agentv1.AssignmentReport) (processFacts, error) {
 	}
 	started := report.GetStartedAt().AsTime()
 	facts := processFacts{everReady: report.GetEverReady(), process: state.ProcessObservation{Identity: report.GetProcessIdentity(), StartedAt: started}}
-	failure := report.GetStartupFailure()
-	if failure == nil {
-		return facts, nil
+	if startup := report.GetStartupFailure(); startup != nil {
+		cause := map[agentv1.StartupFailureCause]state.ProcessTerminalCause{
+			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT: state.ProcessExited,
+			agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT:      state.ProcessStartupTimeout,
+		}[startup.GetCause()]
+		if facts.terminal = decodeTerminal(started, cause, startup); facts.terminal == nil || facts.everReady {
+			return invalid("requires a cause, time and evidence for a failure before first readiness")
+		}
 	}
-	cause, known := map[agentv1.StartupFailureCause]state.ProcessTerminalCause{
-		agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_RUNTIME_EXIT: state.ProcessExited,
-		agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT:      state.ProcessStartupTimeout,
-	}[failure.GetCause()]
-	occurred := failure.GetOccurredAt()
-	if !known || facts.everReady || !occurred.IsValid() || occurred.AsTime().Before(started) ||
-		len(failure.GetEvidence()) == 0 || len(failure.GetEvidence()) > maxReportField {
-		return invalid("requires a cause, time and evidence for a failure before first readiness")
+	if failure := report.GetProcessFailure(); failure != nil {
+		cause := map[agentv1.ProcessFailureCause]state.ProcessTerminalCause{
+			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_RUNTIME_EXIT: state.ProcessExited,
+			agentv1.ProcessFailureCause_PROCESS_FAILURE_CAUSE_UNHEALTHY:    state.ProcessUnhealthy,
+		}[failure.GetCause()]
+		if facts.failure = decodeTerminal(started, cause, failure); facts.failure == nil || !facts.everReady {
+			return invalid("requires a cause, time and evidence for a failure after first readiness")
+		}
 	}
-	facts.terminal = &state.ProcessTerminal{Cause: cause, OccurredAt: occurred.AsTime(), Evidence: failure.GetEvidence()}
 	return facts, nil
+}
+
+// decodeTerminal returns nil for an unknown cause, an impossible time, or
+// missing or oversized evidence.
+func decodeTerminal(started time.Time, cause state.ProcessTerminalCause, failure interface {
+	GetOccurredAt() *timestamppb.Timestamp
+	GetEvidence() []byte
+}) *state.ProcessTerminal {
+	occurred, evidence := failure.GetOccurredAt(), failure.GetEvidence()
+	if cause == "" || !occurred.IsValid() || occurred.AsTime().Before(started) || len(evidence) == 0 || len(evidence) > maxReportField {
+		return nil
+	}
+	return &state.ProcessTerminal{Cause: cause, OccurredAt: occurred.AsTime(), Evidence: evidence}
 }
