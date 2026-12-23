@@ -43,6 +43,10 @@ type DeployStart struct {
 	IdempotencyKey   string
 }
 
+// DeploySuperseded is the recorded cause of a deploy that was canceled because
+// the project accepted a newer one before it finished.
+const DeploySuperseded = "superseded"
+
 // DeployPreflightCause is a deterministic reason a pending deploy cannot start.
 type DeployPreflightCause string
 

@@ -222,15 +222,19 @@ func TestAgentReportCannotReachOtherOrObsoleteWork(t *testing.T) {
 	if report(t, stream, foreign) {
 		t.Fatal("report for work that is not assigned to the node was accepted")
 	}
+	if operation := fixture.operation(t); operation.Status != state.OperationRunning {
+		t.Fatalf("a rejected report changed the deploy: %s", operation.Status)
+	}
 	if _, _, err := fixture.store.AcceptDeploy(context.Background(), state.DeployRequest{SpaceID: fixture.project.SpaceID, ProjectID: fixture.project.ID,
 		IdempotencyKey: "next", ExpectedVersion: fixture.accepted.Selection.Version, ExpectedRevisionID: fixture.accepted.Selection.RevisionID, Manifest: []byte(`{"next":true}`)}); err != nil {
 		t.Fatal(err)
 	}
+	superseded := fixture.operation(t)
 	if report(t, stream, fixture.observed(true)) {
 		t.Fatal("report for a superseded deploy was accepted")
 	}
-	if operation := fixture.operation(t); operation.Status != state.OperationRunning {
-		t.Fatalf("rejected reports changed the deploy: %s", operation.Status)
+	if operation := fixture.operation(t); operation.Status != state.OperationCanceled || operation.Version != superseded.Version {
+		t.Fatalf("a rejected report changed the superseded deploy: %s at version %d", operation.Status, operation.Version)
 	}
 }
 

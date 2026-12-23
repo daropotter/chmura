@@ -150,6 +150,12 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	}
 	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationRunning, 2)
 	checkOperationEvent(t, events, result.OperationID, state.OperationRunning, 2)
+	if _, _, err := store.Update(ctx, state.OperationUpdate{
+		Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
+		Status: state.OperationCanceled, Result: []byte(`{"private":"worker-internal-data"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	next, err := deployClient.SubmitDeploy(ctx, target, string(token), "next", api.DeployRequest{
 		BaseVersion: &base.Version, BaseRevisionID: base.RevisionID, Manifest: apiDeployManifest,
 	})
@@ -163,14 +169,8 @@ func TestCommandDeployRequiresBootstrapAdminOverHTTPS(t *testing.T) {
 	checkRevisionBase(t, client, baseURL, bearer, http.StatusOK, nextHead.Version, nextHead.RevisionID)
 	_, replay := postDeployment(t, client, url, bearer, "deploy", "application/json", body, http.StatusAccepted)
 	var repeated receipt
-	if err := json.Unmarshal(replay, &repeated); err != nil || repeated.OperationID != result.OperationID || repeated.Status != state.OperationRunning {
+	if err := json.Unmarshal(replay, &repeated); err != nil || repeated.OperationID != result.OperationID || repeated.Status != state.OperationCanceled {
 		t.Fatal("exact retry did not return current progress for the original operation")
-	}
-	if _, _, err := store.Update(ctx, state.OperationUpdate{
-		Scope: project.ID, OperationID: result.OperationID, IdempotencyKey: "finish", ExpectedVersion: running.Version,
-		Status: state.OperationCanceled, Result: []byte(`{"private":"worker-internal-data"}`),
-	}); err != nil {
-		t.Fatal(err)
 	}
 	checkOperationStatus(t, client, operationURL, bearer, http.StatusOK, state.OperationCanceled, 3)
 	checkOperationEvent(t, events, result.OperationID, state.OperationCanceled, 3)
