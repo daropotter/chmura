@@ -191,7 +191,7 @@ func TestOriginMigrationFollowsEarlierRestarts(t *testing.T) {
 	defer db.Close()
 	// Schema 19 retired a pending restart as soon as an update was admitted.
 	_, err = db.Exec(`UPDATE node_assignments SET stopped_at = '2026-12-23T12:00:00Z' WHERE generation_id = 'one-again';
-		ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 19;`)
+		DROP INDEX generations_by_origin; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 19;`)
 	h.must(err)
 	h.store = openStore(t, path)
 	h.expect("after the upgrade", []string{"one-again", "two"}, nil, nil)
