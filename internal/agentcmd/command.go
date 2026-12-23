@@ -46,7 +46,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 130
 	case errors.As(err, &usage), strings.HasPrefix(err.Error(), "unknown command"):
 		return 2
-	case errors.Is(err, errIdentityConflict), errors.As(err, &status) && status.StatusCode == http.StatusConflict:
+	case errors.Is(err, errIdentityConflict), errors.Is(err, errSessionReplaced), errors.As(err, &status) && status.StatusCode == http.StatusConflict:
 		return 3
 	default:
 		return 1

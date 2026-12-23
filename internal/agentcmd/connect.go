@@ -151,7 +151,12 @@ func connectOnce(ctx context.Context, address, directory string, roots *x509.Cer
 	return true, runSession(ctx, client, interval)
 }
 
-var errSilentSession = errors.New("the installation stopped acknowledging heartbeats")
+var (
+	errSilentSession = errors.New("the installation stopped acknowledging heartbeats")
+	// errSessionReplaced is final: reconnecting would take the node back from
+	// the process that replaced this one, and the two would alternate forever.
+	errSessionReplaced = errors.New("another agent process connected with this node's identity")
+)
 
 // runSession keeps the node's session open until ctx is canceled or the
 // connection is lost. A connection counts as lost when the stream ends or when
@@ -198,6 +203,9 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 		case err := <-ended:
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if status.Code(err) == codes.Aborted {
+				return errSessionReplaced
 			}
 			return fmt.Errorf("agent session ended: %w", err)
 		case <-silence.C:

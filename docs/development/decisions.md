@@ -119,6 +119,24 @@ and its service manager must restart it. This changes when the agent holds
 assigned state that it has to keep reconciling without a connection. From
 then on it must start without the server.
 
+## Agent session ownership: the newest session wins
+
+A node has at most one session. A new authenticated session replaces the
+node's previous one, which ends with `Aborted`. A replaced agent exits with a
+state conflict and does not reconnect.
+
+**Why.** After a network failure the agent notices the loss and reconnects
+while the server may still hold the dead session. Refusing the new session
+would lock the node out until the server noticed. The replaced agent stops
+because two running processes with one identity would otherwise replace each
+other in a loop.
+
+**Consequences.** Ownership lives in the memory of one server process, which
+is enough for single mode. HA mode needs ownership that all servers share, and
+it is decided with the HA adapter. A service manager that restarts the replaced
+agent brings the loop back at its restart rate, so one identity directory
+belongs to one agent service.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs
