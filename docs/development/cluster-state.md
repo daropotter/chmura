@@ -197,5 +197,12 @@ request carries no identity fields.
 
 A trusted certificate for an unknown node, or with a key other than the
 enrolled one, returns `Unauthenticated`. A connection without a certificate, or
-with one from another authority, fails in the TLS handshake. `serve` does not
-start this listener yet.
+with one from another authority, fails in the TLS handshake.
+
+`serve --agent-listen <address>` starts this channel on its own listener,
+separate from the HTTPS API. The flag has no default and requires the node CA
+flags, so a server without a node CA has no agent listener. The channel
+presents the certificate from `--tls-cert`. `serve` announces the bound address
+after the HTTPS endpoint. Cancellation stops both listeners: in-flight agent
+calls get five seconds to finish before their connections are closed. If either
+listener stops on its own, the other stops too.

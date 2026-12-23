@@ -71,7 +71,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func newServeCmd() *cobra.Command {
 	var address, profile, certFile, keyFile, statePath, deployConfigPath string
-	var nodeCACert, nodeCAKey string
+	var nodeCACert, nodeCAKey, agentAddress string
 	cmd := &cobra.Command{
 		Use: "serve", Short: "Serve the control-plane API over HTTPS", Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (result error) {
@@ -87,6 +87,9 @@ func newServeCmd() *cobra.Command {
 			configureNodeCA := cmd.Flags().Changed("node-ca-cert") || cmd.Flags().Changed("node-ca-key")
 			if configureNodeCA && (nodeCACert == "" || nodeCAKey == "" || statePath == "") {
 				return &usageError{errors.New("node certificate issuance requires --node-ca-cert, --node-ca-key and --state")}
+			}
+			if cmd.Flags().Changed("agent-listen") && (agentAddress == "" || !configureNodeCA) {
+				return &usageError{errors.New("--agent-listen requires an address, --node-ca-cert, --node-ca-key and --state")}
 			}
 			handler, err := server.NewHandler(profile)
 			if err != nil {
@@ -104,12 +107,14 @@ func newServeCmd() *cobra.Command {
 				}
 			}
 			var worker server.DeployWorker
+			var agentNodes *sqlite.Store
 			if cmd.Flags().Changed("state") {
 				database, err := sqlite.Open(cmd.Context(), statePath)
 				if err != nil {
 					return err
 				}
 				defer func() { result = errors.Join(result, database.Close()) }()
+				agentNodes = database
 				server.RegisterClusterRoutes(handler, database)
 				server.RegisterClusterApplyRoutes(handler, database)
 				server.RegisterNodeJoinTokenRoute(handler, database)
@@ -150,7 +155,32 @@ func newServeCmd() *cobra.Command {
 					}
 				}()
 			}
-			return server.Serve(cmd.Context(), listener, handler, certificate)
+			if agentAddress == "" {
+				return server.Serve(cmd.Context(), listener, handler, certificate)
+			}
+			agentListener, err := net.Listen("tcp", agentAddress)
+			if err != nil {
+				return err
+			}
+			defer agentListener.Close()
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Agent channel listening on %s\n", agentListener.Addr()); err != nil {
+				return err
+			}
+			// Either listener stopping ends the other, so the process never serves half of its surface.
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			agents := make(chan error, 1)
+			go func() {
+				agents <- server.ServeAgents(ctx, agentListener, certificate, nodeIssuer.ClientCAs(), agentNodes)
+				cancel()
+			}()
+			err = server.Serve(ctx, listener, handler, certificate)
+			cancel()
+			agentErr := <-agents
+			if cmd.Context().Err() == nil && agentErr != nil && !errors.Is(agentErr, context.Canceled) {
+				return fmt.Errorf("agent channel: %w", agentErr)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&address, "listen", "127.0.0.1:7443", "HTTPS listening address")
@@ -161,5 +191,6 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&deployConfigPath, "deploy-config", "", "JSON configuration for a single project's deploy worker")
 	cmd.Flags().StringVar(&nodeCACert, "node-ca-cert", "", "PEM CA certificate for node client certificates")
 	cmd.Flags().StringVar(&nodeCAKey, "node-ca-key", "", "PEM CA signing key for node client certificates")
+	cmd.Flags().StringVar(&agentAddress, "agent-listen", "", "gRPC listening address for enrolled agents; requires the node CA")
 	return cmd
 }
