@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +49,18 @@ func (r *nodeRuntime) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pods)
+}
+
+// images lists the images of all instances in order.
+func (r *nodeRuntime) images() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var images []string
+	for _, pod := range r.pods {
+		images = append(images, pod.Spec.Containers[0].Image)
+	}
+	slices.Sort(images)
+	return images
 }
 
 func (r *nodeRuntime) forgetAll() {

@@ -35,7 +35,10 @@ type DeployOwnerRequest struct {
 	Start        state.DeployStart
 	SlotID       string
 	GenerationID string
-	Instance     InstanceRequest
+	// ReplacedVersion is the slot version this deploy replaces, or zero for an
+	// empty slot. The owner of the slot retires the replaced instance.
+	ReplacedVersion int64
+	Instance        InstanceRequest
 }
 
 // Run starts the deploy, admits its first generation, creates its instance,
@@ -69,7 +72,7 @@ func (o DeployOwner) Run(ctx context.Context, store DeployOwnerStore, request De
 	return result, nil
 }
 
-// admittedDeploy is a started deploy with its first generation. Completed
+// admittedDeploy is a started deploy with its generation. Completed
 // means that an exact retry found an already finished operation.
 type admittedDeploy struct {
 	operation      state.Operation
@@ -84,7 +87,7 @@ type deployAdmissionStore interface {
 	AdmitDeployGeneration(context.Context, state.DeployGenerationRequest) (state.Generation, bool, error)
 }
 
-// AdmitDeploy starts the deploy and admits its first generation without
+// AdmitDeploy starts the deploy and admits its generation without
 // running it. Repeat the same request on retry.
 func AdmitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest) (state.DeployGenerationSelection, error) {
 	intent, err := EncodeDeployGenerationIntent(request.Start.OperationID, request.Instance)
@@ -114,7 +117,8 @@ func admitDeploy(ctx context.Context, store deployAdmissionStore, request Deploy
 	generation, admitted, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
 		SpaceID: start.SpaceID, RevisionID: start.RevisionID, RevisionVersion: start.RevisionVersion, OperationVersion: runningVersion,
 		Generation: state.GenerationRequest{Scope: selection.ProjectID, SlotID: selection.SlotID, ID: selection.GenerationID,
-			OperationID: selection.OperationID, IdempotencyKey: "deploy-admit-v1/" + selection.OperationID, Intent: intent},
+			OperationID: selection.OperationID, IdempotencyKey: "deploy-admit-v1/" + selection.OperationID,
+			ExpectedVersion: request.ReplacedVersion, Intent: intent},
 	})
 	if err != nil {
 		return admittedDeploy{}, fmt.Errorf("acknowledge deploy generation: %w", err)
@@ -126,7 +130,7 @@ func admitDeploy(ctx context.Context, store deployAdmissionStore, request Deploy
 		}
 	} else if generation.Scope != selection.ProjectID || generation.SlotID != selection.SlotID ||
 		generation.ID != selection.GenerationID || generation.OperationID != selection.OperationID ||
-		generation.Version != 1 || !bytes.Equal(generation.Intent, intent) {
+		generation.Version != request.ReplacedVersion+1 || !bytes.Equal(generation.Intent, intent) {
 		return admittedDeploy{}, fmt.Errorf("deploy admission did not acknowledge the selected generation: %w", state.ErrConflict)
 	}
 	return admittedDeploy{operation: op, runningVersion: runningVersion, completed: completed, selection: selection}, nil

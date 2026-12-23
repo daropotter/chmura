@@ -62,7 +62,7 @@ func LoadDeployInstanceRequest(ctx context.Context, store deployGenerationReader
 		return InstanceRequest{}, err
 	}
 	if generation.Scope != selection.ProjectID || generation.SlotID != selection.SlotID || generation.ID != selection.GenerationID ||
-		generation.OperationID != selection.OperationID || generation.Version != 1 {
+		generation.OperationID != selection.OperationID || generation.Version < 1 {
 		return InstanceRequest{}, state.ErrConflict
 	}
 	return decodeDeployGeneration(generation)
