@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package chmura.agent.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/daropotter/chmura/internal/api/agentv1";
 
 // AgentService is the control-plane endpoint that an enrolled agent dials.
@@ -35,6 +37,8 @@ message SessionRequest {
   oneof message {
     // Shows that the agent is alive and can still reach the server.
     Heartbeat heartbeat = 1;
+    // States what the agent has observed for one assignment.
+    AssignmentReport assignment_report = 2;
   }
 }
 
@@ -45,6 +49,8 @@ message SessionResponse {
     HeartbeatAck heartbeat_ack = 1;
     // Replaces everything the server assigned to the node before.
     DesiredState desired_state = 2;
+    // Answers one assignment report. Results follow the order of the reports.
+    AssignmentReportResult assignment_report_result = 3;
   }
 }
 
@@ -74,4 +80,45 @@ message Assignment {
   string generation_id = 4;
   // The canonical execution input of the generation.
   bytes intent = 5;
+}
+
+// AssignmentReport is the complete observed state of one assignment, so a
+// later report replaces an earlier one and repeating a report is harmless.
+message AssignmentReport {
+  // The assignment's version in the node's desired state.
+  int64 version = 1;
+  // The canonical engine identity of the process that runs the assignment.
+  bytes process_identity = 2;
+  // When that process started.
+  google.protobuf.Timestamp started_at = 3;
+  // Whether the process has ever met its readiness threshold.
+  bool ever_ready = 4;
+  // Set when the process failed before it was ever ready.
+  StartupFailure startup_failure = 5;
+}
+
+// StartupFailure is verified evidence that a process will not become ready.
+message StartupFailure {
+  StartupFailureCause cause = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+  // Canonical engine evidence, without secrets.
+  bytes evidence = 3;
+}
+
+// StartupFailureCause tells how a process failed to start.
+enum StartupFailureCause {
+  STARTUP_FAILURE_CAUSE_UNSPECIFIED = 0;
+  // The process exited.
+  STARTUP_FAILURE_CAUSE_RUNTIME_EXIT = 1;
+  // The process ran, but was not ready in time.
+  STARTUP_FAILURE_CAUSE_TIMEOUT = 2;
+}
+
+// AssignmentReportResult tells whether the server holds the reported facts.
+message AssignmentReportResult {
+  // The version from the report.
+  int64 version = 1;
+  // False when the facts contradict the record or the assignment is obsolete.
+  // Repeating the same report cannot change that.
+  bool recorded = 2;
 }

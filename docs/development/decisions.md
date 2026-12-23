@@ -157,6 +157,22 @@ when it is safe to stop the old process. That rule comes with the executor.
 The server polls its own state once per second per session. A notification can
 replace polling without changing the contract.
 
+## Execution: each node's agent runs its own work
+
+The agent of each node runs the generations assigned to that node. It reaches
+the k3s API with a kubeconfig that the operator passes explicitly. The control
+plane keeps the durable record and decides when a deploy is complete, from
+facts that the agent reports.
+
+**Why.** Identity, session, and assignments already belong to a node, so a node
+can be limited to its own work. One agent per cluster would need an election
+and a takeover after a failure.
+
+**Consequences.** Every node needs access to the k3s API. That access is as
+wide as the kubeconfig allows, so operators should limit it to the namespaces
+Chmura uses. An agent that prepares k3s itself, and gets access without a
+file, is later work.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs

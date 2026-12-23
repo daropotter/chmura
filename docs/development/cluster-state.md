@@ -268,7 +268,22 @@ current assignments in version order, each with its project, slot, generation,
 and execution intent. Work that is missing from the message is no longer
 assigned to the node. An open session checks for changes every second.
 
-The agent does not act on the desired state or report an outcome yet.
+The agent does not act on the desired state yet.
+
+### Assignment reports
+
+An agent reports the complete observed state of one assignment: the process
+identity and start time, whether the process was ever ready, and a failure
+before first readiness. The server looks the assignment up by the session's
+node and the reported version, so a node can only report its own work.
+
+The server binds the process to the generation. First readiness completes the
+deploy, and a startup failure fails it, with the same durable records as a
+deploy that the server runs itself. The result tells whether the server holds
+the reported facts. Repeating a report is safe, also after the deploy is
+complete, so an agent repeats it when a connection was lost before the result
+arrived. A different process, contradicting facts, and a superseded deploy are
+not recorded. A malformed report ends the session with `InvalidArgument`.
 
 ### Agent reconnection
 

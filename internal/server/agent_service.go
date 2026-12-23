@@ -29,6 +29,7 @@ const desiredStateInterval = time.Second
 type nodeStore interface {
 	GetNode(context.Context, string) (state.Node, error)
 	ListNodeAssignments(context.Context, string) ([]state.NodeAssignment, error)
+	assignmentReportStore
 }
 
 // AgentTransportCredentials serves the agent channel over TLS 1.3 and admits
@@ -65,8 +66,9 @@ func (s agentService) Handshake(ctx context.Context, _ *agentv1.HandshakeRequest
 	return &agentv1.HandshakeResponse{NodeId: node.ID, ClusterId: node.ClusterID, Location: node.Location}, nil
 }
 
-// Session keeps one authenticated node connected, answers its heartbeats, and
-// sends its complete desired state at the start and after every change.
+// Session keeps one authenticated node connected, answers its heartbeats,
+// records its assignment reports, and sends its complete desired state at the
+// start and after every change.
 // A node has one session at a time: a new one ends the previous with Aborted.
 func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionRequest, agentv1.SessionResponse]) error {
 	ctx := stream.Context()
@@ -98,10 +100,7 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 	deliver := func(first bool) error {
 		assignments, err := s.nodes.ListNodeAssignments(ctx, node.ID)
 		if err != nil {
-			if ctx.Err() != nil {
-				return status.FromContextError(ctx.Err()).Err()
-			}
-			return status.Error(codes.Internal, "could not read the node's assignments")
+			return sessionError(ctx, err, "could not read the node's assignments")
 		}
 		desired := &agentv1.DesiredState{}
 		// A version names one immutable assignment, so equal versions mean equal state.
@@ -141,6 +140,17 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			if next.err != nil {
 				return next.err
 			}
+			if report := next.request.GetAssignmentReport(); report != nil {
+				recorded, err := recordAssignmentReport(ctx, s.nodes, node.ID, report)
+				if err != nil {
+					return sessionError(ctx, err, "could not record the assignment report")
+				}
+				result := &agentv1.AssignmentReportResult{Version: report.GetVersion(), Recorded: recorded}
+				if err := stream.Send(&agentv1.SessionResponse{Message: &agentv1.SessionResponse_AssignmentReportResult{AssignmentReportResult: result}}); err != nil {
+					return err
+				}
+				continue
+			}
 			if next.request.GetHeartbeat() == nil {
 				continue
 			}
@@ -150,6 +160,18 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			}
 		}
 	}
+}
+
+// sessionError hides internal details from the agent but keeps cancellation and
+// errors that already carry a status.
+func sessionError(ctx context.Context, err error, message string) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return status.Error(codes.Internal, message)
 }
 
 // authenticatedNode binds the verified certificate to its enrollment record.

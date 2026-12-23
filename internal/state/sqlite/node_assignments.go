@@ -9,8 +9,9 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
-const nodeAssignmentQuery = `SELECT a.node_id, a.version, g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent
-	FROM node_assignments a JOIN generations g ON g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id `
+const nodeAssignmentQuery = `SELECT a.node_id, p.space_id, a.version, g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent
+	FROM node_assignments a JOIN generations g ON g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id
+	JOIN projects p ON p.id = a.scope `
 
 // AssignGeneration gives a slot's current generation to a node of the
 // project's cluster. The generation identifies the request: repeating it for
@@ -76,6 +77,19 @@ func (s *Store) assignGeneration(ctx context.Context, request state.AssignGenera
 	return assignment, true, nil
 }
 
+// GetNodeAssignment reads one assignment of a node by its version, also after
+// its generation stopped being current.
+func (s *Store) GetNodeAssignment(ctx context.Context, nodeID string, version int64) (state.NodeAssignment, error) {
+	assignment, err := scanNodeAssignment(s.db.QueryRowContext(ctx, nodeAssignmentQuery+`WHERE a.node_id = ? AND a.version = ?`, nodeID, version))
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.NodeAssignment{}, state.ErrNotFound
+	}
+	if err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("read node assignment: %w", err)
+	}
+	return assignment, nil
+}
+
 // ListNodeAssignments returns a node's current assignments in version order.
 // An assignment stops being current when its slot admits a newer generation,
 // even before that generation is assigned.
@@ -107,7 +121,7 @@ func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state
 func scanNodeAssignment(row interface{ Scan(...any) error }) (state.NodeAssignment, error) {
 	var assignment state.NodeAssignment
 	generation := &assignment.Generation
-	err := row.Scan(&assignment.NodeID, &assignment.Version, &generation.Scope, &generation.SlotID, &generation.ID,
+	err := row.Scan(&assignment.NodeID, &assignment.SpaceID, &assignment.Version, &generation.Scope, &generation.SlotID, &generation.ID,
 		&generation.OperationID, &generation.Version, &generation.Intent)
 	return assignment, err
 }
