@@ -234,4 +234,40 @@ func TestAgentDeployOnK3s(t *testing.T) {
 	if onlyPod() != original {
 		t.Fatal("a restarted agent replaced the running instance")
 	}
+
+	// awaitSettled waits until the node has stopped every version it must stop.
+	awaitSettled := func() string {
+		t.Helper()
+		for {
+			retirements, err := store.ListNodeRetirements(ctx, nodeID)
+			if err != nil {
+				t.Fatalf("earlier versions were not stopped: %v", err)
+			}
+			if len(retirements) == 0 {
+				return onlyPod()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	updated := strings.Replace(k3sSmokeManifest, "path: /}", "path: /index.html}", 1)
+	id = strings.TrimSpace(run("deploy", target, "--file", writeTestFile(t, "chmura.yaml", updated)))
+	if status := run("status", target); id == "" || !strings.Contains(status, id) || !strings.Contains(status, string(state.OperationSucceeded)) {
+		t.Fatalf("status omitted the successful update: %s", status)
+	}
+	second := awaitSettled()
+	if second == original {
+		t.Fatal("the update left the first version running")
+	}
+
+	// Nothing listens on this port, so the version runs but never becomes ready.
+	broken := strings.Replace(updated, "number: 80,", "number: 81,", 1)
+	broken = strings.Replace(broken, "    health:\n", "    health:\n      startup-timeout: 5s\n", 1)
+	diagnostics.Reset()
+	args := []string{"deploy", target, "--file", writeTestFile(t, "chmura.yaml", broken), "--endpoint", endpoint, "--ca-cert", cert}
+	if code := cli.ExecuteContext(ctx, args, &bytes.Buffer{}, &diagnostics); code != cli.ExitError || !strings.Contains(diagnostics.String(), string(state.ProcessStartupTimeout)) {
+		t.Fatalf("the broken update exited %d: %s", code, diagnostics.String())
+	}
+	if awaitSettled() != second {
+		t.Fatal("a failed update did not leave the earlier version running")
+	}
 }

@@ -321,7 +321,9 @@ completion.
 also applies the cluster declaration, issues a join token, enrolls a node with
 `chmura-agent join`, and connects it with `--kubeconfig`. It checks that the
 deployment was assigned to that node and that a restarted agent leaves the
-running instance alone.
+running instance alone. It then updates the application twice. The first update
+replaces the running version. The second never becomes ready, so it fails and
+the earlier version keeps running.
 
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
