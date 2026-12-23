@@ -126,6 +126,16 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		}
 		instance.Plan = prepared.Plan
 		request.Instance, request.SlotID, request.GenerationID = instance, prepared.Plan.ApplicationName+"/0", item.Selection.OperationID
+		if w.AgentNodeID == "" {
+			// The server runs a first version, but it cannot retire a replaced one.
+			_, err := w.Store.CurrentGeneration(ctx, item.Project.ID, request.SlotID)
+			if err == nil {
+				return w.failPreflight(ctx, item, state.DeployAgentNodeRequired)
+			}
+			if !errors.Is(err, state.ErrNotFound) {
+				return err
+			}
+		}
 	}
 	err := w.execute(ctx, item.ClusterID, request)
 	if item.GenerationID == "" && errors.Is(err, k3s.ErrUnsupportedPlan) {

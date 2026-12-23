@@ -261,7 +261,8 @@ runs both versions until the new one is ready, and then
 [stops the earlier one](cluster-state.md#retirement-of-replaced-generations). A
 failed update leaves the earlier version running. This also works when the
 server itself ran the earlier version. Without `agent-node-id`, the worker runs
-only the first deployment of an application. A later one does not finish.
+only the first deployment of an application. A later one fails before it starts
+with the cause `agent-node-required`, and the running version is not touched.
 
 `node` stays the name of the Kubernetes node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or

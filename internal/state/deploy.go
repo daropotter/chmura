@@ -53,6 +53,9 @@ type DeployPreflightCause string
 const (
 	DeployImageDigestRequired DeployPreflightCause = "image-digest-required"
 	DeployUnsupportedPlan     DeployPreflightCause = "unsupported-plan"
+	// DeployAgentNodeRequired means that the application already has a version
+	// and only the agent of a configured node can replace it.
+	DeployAgentNodeRequired DeployPreflightCause = "agent-node-required"
 )
 
 // DeployPreflightFailure selects an accepted deployment that cannot run with
