@@ -28,45 +28,7 @@ func TestServeAcceptsEnrolledAgentsOnTheAgentListener(t *testing.T) {
 	cert, key, client := commandTLSFixture(t)
 	args := append(stateServeArgs(cert, key, statePath), "--node-ca-cert", caCert, "--node-ca-key", caKey, "--agent-listen", "127.0.0.1:0")
 
-	reader, writer := io.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan int, 1)
-	go func() {
-		defer writer.Close()
-		done <- Execute(ctx, args, writer, io.Discard)
-	}()
-	words := make(chan string)
-	go func() {
-		defer close(words)
-		scanner := bufio.NewScanner(reader)
-		for scanner.Scan() {
-			for _, word := range strings.Fields(scanner.Text()) {
-				words <- word
-			}
-		}
-	}()
-	var endpoint, agentAddress string
-	timeout := time.After(5 * time.Second)
-	for endpoint == "" || agentAddress == "" {
-		select {
-		case word, ok := <-words:
-			if !ok {
-				t.Fatal("server stopped before announcing both listeners")
-			}
-			if strings.HasPrefix(word, "https://") {
-				endpoint = word
-			} else if _, _, err := net.SplitHostPort(word); err == nil {
-				agentAddress = word
-			}
-		case <-timeout:
-			t.Fatal("server did not announce the API and agent listeners")
-		}
-	}
-	go func() {
-		for range words {
-		}
-	}()
+	endpoint, agentAddress, cancel, done := runAgentListenerServer(t, args)
 
 	_, nodeKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -148,4 +110,53 @@ func TestServeRejectsAnAgentListenerWithoutANodeCA(t *testing.T) {
 	if code := Execute(ctx, args, io.Discard, io.Discard); code != 2 {
 		t.Fatalf("agent listener without a node CA exited %d, want 2", code)
 	}
+}
+
+// runAgentListenerServer starts serve and returns the announced HTTPS endpoint
+// and agent address. It drains further output so the server never blocks.
+func runAgentListenerServer(t *testing.T, args []string) (string, string, context.CancelFunc, <-chan int) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		defer writer.Close()
+		done <- Execute(ctx, args, writer, io.Discard)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = reader.Close()
+	})
+	words := make(chan string)
+	go func() {
+		defer close(words)
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			for _, word := range strings.Fields(scanner.Text()) {
+				words <- word
+			}
+		}
+	}()
+	var endpoint, agentAddress string
+	timeout := time.After(5 * time.Second)
+	for endpoint == "" || agentAddress == "" {
+		select {
+		case word, ok := <-words:
+			if !ok {
+				t.Fatal("server stopped before announcing both listeners")
+			}
+			if strings.HasPrefix(word, "https://") {
+				endpoint = word
+			} else if _, _, err := net.SplitHostPort(word); err == nil {
+				agentAddress = word
+			}
+		case <-timeout:
+			t.Fatal("server did not announce the API and agent listeners")
+		}
+	}
+	go func() {
+		for range words {
+		}
+	}()
+	return endpoint, agentAddress, cancel, done
 }
