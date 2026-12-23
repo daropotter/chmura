@@ -137,6 +137,26 @@ it is decided with the HA adapter. A service manager that restarts the replaced
 agent brings the loop back at its restart rate, so one identity directory
 belongs to one agent service.
 
+## Assignments: complete desired state, not commands
+
+The server sends a node the complete list of its current assignments. It
+repeats the list at the start of each session and after every change. Each
+assignment binds one generation to one node and has a version that counts up
+per node.
+
+**Why.** The agent reconciles toward a state, so it needs the state rather
+than a history of commands. One message covers new work, withdrawn work, and
+recovery after a lost connection, and receiving it twice is harmless. The
+generation already has a permanent identity and immutable intent, so it names
+the work without a second command ID.
+
+**Consequences.** The message grows with the number of slots on a node, which
+is small compared with the gRPC message limit. A slot's older generation
+leaves the list as soon as a newer one is admitted, so the agent must decide
+when it is safe to stop the old process. That rule comes with the executor.
+The server polls its own state once per second per session. A notification can
+replace polling without changing the contract.
+
 ## gRPC contracts: buf with pinned generators, generated code committed
 
 The agent contract lives in `api/proto/chmura/agent/v1`. `make proto` runs

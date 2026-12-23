@@ -111,6 +111,17 @@ func TestAgentHandshakeAuthenticatesTheEnrolledClientCertificate(t *testing.T) {
 		}
 		return stream
 	}
+	// The server may send desired state at any time, so tests wait for the message kind they need.
+	receive := func(stream grpc.BidiStreamingClient[agentv1.SessionRequest, agentv1.SessionResponse], wanted func(*agentv1.SessionResponse) bool) (*agentv1.SessionResponse, error) {
+		for {
+			response, err := stream.Recv()
+			if err != nil || wanted(response) {
+				return response, err
+			}
+		}
+	}
+	isAck := func(response *agentv1.SessionResponse) bool { return response.GetHeartbeatAck() != nil }
+	isState := func(response *agentv1.SessionResponse) bool { return response.GetDesiredState() != nil }
 	heartbeat := &agentv1.SessionRequest{Message: &agentv1.SessionRequest_Heartbeat{Heartbeat: &agentv1.Heartbeat{}}}
 
 	t.Run("session acknowledges heartbeats", func(t *testing.T) {
@@ -119,9 +130,69 @@ func TestAgentHandshakeAuthenticatesTheEnrolledClientCertificate(t *testing.T) {
 			if err := stream.Send(heartbeat); err != nil {
 				t.Fatal(err)
 			}
-			if response, err := stream.Recv(); err != nil || response.GetHeartbeatAck() == nil {
-				t.Fatalf("heartbeat was not acknowledged: %v, %v", response, err)
+			if _, err := receive(stream, isAck); err != nil {
+				t.Fatalf("heartbeat was not acknowledged: %v", err)
 			}
+		}
+	})
+	t.Run("session carries the node's desired state", func(t *testing.T) {
+		space, _, err := store.CreateSpace(ctx, state.CreateSpaceRequest{Name: "production", ClusterID: declaration.ClusterID, IdempotencyKey: "space"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, _, err := store.CreateProject(ctx, state.CreateProjectRequest{Name: "shop", SpaceID: space.ID, IdempotencyKey: "project"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		admit := func(id string, base int64) {
+			t.Helper()
+			op, _, err := store.Accept(ctx, state.Submission{Scope: project.ID, IdempotencyKey: "operation-" + id, Kind: "deploy", Intent: []byte("{}")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.Update(ctx, state.OperationUpdate{Scope: project.ID, OperationID: op.ID, IdempotencyKey: "start",
+				ExpectedVersion: op.Version, Status: state.OperationRunning}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.AdmitGeneration(ctx, state.GenerationRequest{Scope: project.ID, SlotID: "web/0", ID: id, OperationID: op.ID,
+				IdempotencyKey: "generation-" + id, ExpectedVersion: base, Intent: []byte("intent of " + id)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		assign := func(id string) {
+			t.Helper()
+			if _, _, err := store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: node.ID, Scope: project.ID, SlotID: "web/0", GenerationID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		assignments := func(stream grpc.BidiStreamingClient[agentv1.SessionRequest, agentv1.SessionResponse]) []*agentv1.Assignment {
+			t.Helper()
+			response, err := receive(stream, isState)
+			if err != nil {
+				t.Fatalf("desired state was not delivered: %v", err)
+			}
+			return response.GetDesiredState().GetAssignments()
+		}
+
+		stream := session(t, identityOf(enrollment.CertificateDER, key))
+		if got := assignments(stream); len(got) != 0 {
+			t.Fatalf("node without assignments received %v", got)
+		}
+		admit("web-1", 0)
+		assign("web-1")
+		got := assignments(stream)
+		if len(got) != 1 || got[0].GetVersion() != 1 || got[0].GetProjectId() != project.ID || got[0].GetSlotId() != "web/0" ||
+			got[0].GetGenerationId() != "web-1" || string(got[0].GetIntent()) != "intent of web-1" {
+			t.Fatalf("assignment made during the session was not delivered: %v", got)
+		}
+		// A new session has no memory of the previous one, so it starts from the complete state.
+		stream = session(t, identityOf(enrollment.CertificateDER, key))
+		if got := assignments(stream); len(got) != 1 || got[0].GetGenerationId() != "web-1" {
+			t.Fatalf("new session did not start with the current state: %v", got)
+		}
+		admit("web-2", 1)
+		if got := assignments(stream); len(got) != 0 {
+			t.Fatalf("replaced generation is still assigned: %v", got)
 		}
 	})
 	t.Run("newest session replaces the node's previous one", func(t *testing.T) {
@@ -130,8 +201,8 @@ func TestAgentHandshakeAuthenticatesTheEnrolledClientCertificate(t *testing.T) {
 			if err := stream.Send(heartbeat); err != nil {
 				t.Fatal(err)
 			}
-			if response, err := stream.Recv(); err != nil || response.GetHeartbeatAck() == nil {
-				t.Fatalf("heartbeat was not acknowledged: %v, %v", response, err)
+			if _, err := receive(stream, isAck); err != nil {
+				t.Fatalf("heartbeat was not acknowledged: %v", err)
 			}
 		}
 		_, otherDigest := identity.GenerateNodeJoinToken()
