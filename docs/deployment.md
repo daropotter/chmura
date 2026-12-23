@@ -141,6 +141,12 @@ A version that worked stays in place until a newer one is ready, and it is
 restarted in the meantime as well. `chmura status` lists it below the newest
 deploy, so its failures stay visible after a failed update.
 
+The same holds when a deploy gives the application another name in
+`chmura.yaml`. The application keeps running under its old name until the one
+with the new name is ready, and then it stops. If the new one never becomes
+ready, the old one stays. The restart count starts again with the new name.
+This applies while a project has one application, as execution requires today.
+
 ### Probe defaults and execution
 
 Each explicit probe defaults to a `5s` interval and a `2s` timeout. These defaults

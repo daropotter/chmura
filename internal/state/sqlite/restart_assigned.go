@@ -121,8 +121,8 @@ func (s *Store) restartAssigned(ctx context.Context, request state.RestartAssign
 		request.OperationID, request.Scope, key, state.RestartOperationKind, request.Intent, result); err != nil {
 		return state.NodeAssignment{}, fmt.Errorf("record restart operation: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, intent, origin_version, version)
-		SELECT scope, slot_id, ?, ?, ?, ?, origin_version, (SELECT MAX(version) + 1 FROM generations WHERE scope = g.scope AND slot_id = g.slot_id)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, intent, origin_version, deploy_version, version)
+		SELECT scope, slot_id, ?, ?, ?, ?, origin_version, deploy_version, (SELECT MAX(version) + 1 FROM generations WHERE scope = g.scope AND slot_id = g.slot_id)
 		FROM generations g WHERE scope = ? AND slot_id = ? AND id = ?`,
 		request.OperationID, request.OperationID, key, request.Intent, request.Scope, request.SlotID, previous.Generation.ID); err != nil {
 		return state.NodeAssignment{}, fmt.Errorf("record restarted generation: %w", err)

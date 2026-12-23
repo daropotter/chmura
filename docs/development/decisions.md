@@ -151,9 +151,10 @@ generation already has a permanent identity and immutable intent, so it names
 the work without a second command ID.
 
 **Consequences.** The message grows with the number of slots on a node, which
-is small compared with the gRPC message limit. A slot's older generation
-leaves the list as soon as a newer one is admitted, so the agent must decide
-when it is safe to stop the old process. That rule comes with the executor.
+is small compared with the gRPC message limit. An older
+version leaves the list when a newer one is ready, or at once if it was never
+ready itself. The server names the processes that must stop in the same message
+(see [retirement](cluster-state.md#retirement-of-replaced-generations)).
 The server polls its own state once per second per session. A notification can
 replace polling without changing the contract.
 

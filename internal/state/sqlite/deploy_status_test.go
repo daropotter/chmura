@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -54,11 +55,16 @@ func TestStatusStaysFastAfterManyRestarts(t *testing.T) {
 func TestReadsStayFastAfterManyDeploys(t *testing.T) {
 	// After deploys that worked only the last one is still in place. Failed ones
 	// leave the first version in place, next to the last attempt.
-	t.Run("ready", func(t *testing.T) { testReadsAfterManyDeploys(t, 1, 1) })
-	t.Run("never ready", func(t *testing.T) { testReadsAfterManyDeploys(t, 0, 2) })
+	t.Run("ready", func(t *testing.T) { testReadsAfterManyDeploys(t, 1, 1, 0) })
+	t.Run("never ready", func(t *testing.T) { testReadsAfterManyDeploys(t, 0, 2, 0) })
+	t.Run("ready with other names", func(t *testing.T) { testReadsAfterManyDeploys(t, 1, 1, 1000) })
+	t.Run("never ready with other names", func(t *testing.T) { testReadsAfterManyDeploys(t, 0, 2, 1000) })
+	t.Run("never ready with one other name", func(t *testing.T) { testReadsAfterManyDeploys(t, 0, 2, 1) })
 }
 
-func testReadsAfterManyDeploys(t *testing.T, ready, assigned int) {
+// testReadsAfterManyDeploys gives the later deploys this many other names for
+// the application, or with none the name of the first deploy.
+func testReadsAfterManyDeploys(t *testing.T, ready, assigned, names int) {
 	const deploys = 2000
 	path := filepath.Join(t.TempDir(), "state.db")
 	store := openStore(t, path)
@@ -72,17 +78,21 @@ func testReadsAfterManyDeploys(t *testing.T, ready, assigned int) {
 	}
 	defer db.Close()
 	const count = `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ?4) `
+	slot := `?2`
+	if names > 0 {
+		slot = fmt.Sprintf(`printf('name-%%d/0', i %% %d)`, names)
+	}
 	for _, statement := range []string{
 		`INSERT INTO operations (id, scope, key_hash, kind, intent) ` + count + `SELECT printf('deploy-%05d', i), ?1, printf('deploy-%d', i), 'deploy', X'7B7D' FROM n`,
 		`INSERT INTO revision_selections (project_id, version, revision_id, base_revision_id, operation_id, key_hash) ` + count +
 			`SELECT ?1, i, ?5, ?5, printf('deploy-%05d', i), printf('selection-%d', i) FROM n`,
-		`INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent, origin_version) ` + count +
-			`SELECT ?1, ?2, printf('deploy-%05d', i), printf('deploy-%05d', i), printf('deploy-%d', i), i, X'7B7D', i FROM n`,
-		`INSERT INTO generation_processes ` + count + `SELECT ?1, ?2, printf('deploy-%05d', i), X'01', printf('process-%d', i), '2026-12-23T12:00:00Z', ?6 FROM n`,
+		`INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent, origin_version, deploy_version) ` + count +
+			`SELECT ?1, ` + slot + `, printf('deploy-%05d', i), printf('deploy-%05d', i), printf('deploy-%d', i), i, X'7B7D', i, i FROM n`,
+		`INSERT INTO generation_processes ` + count + `SELECT ?1, ` + slot + `, printf('deploy-%05d', i), X'01', printf('process-%d', i), '2026-12-23T12:00:00Z', ?6 FROM n`,
 		`INSERT INTO node_assignments (scope, slot_id, generation_id, node_id, version) SELECT scope, slot_id, id, ?3, 1 FROM generations
 			WHERE scope = ?1 AND slot_id = ?2 AND version = 1`,
 		`INSERT INTO node_assignments (scope, slot_id, generation_id, node_id, version, stopped_at) ` + count +
-			`SELECT ?1, ?2, printf('deploy-%05d', i), ?3, i, CASE WHEN i < ?4 THEN '2026-12-23T12:00:00Z' END FROM n`,
+			`SELECT ?1, ` + slot + `, printf('deploy-%05d', i), ?3, i, CASE WHEN i < ?4 THEN '2026-12-23T12:00:00Z' END FROM n`,
 	} {
 		if _, err := db.Exec(statement, project.ID, completion.Selection.SlotID, node.ID, deploys, accepted.Selection.RevisionID, ready); err != nil {
 			t.Fatalf("%s: %v", statement[:40], err)
@@ -113,6 +123,11 @@ func testReadsAfterManyDeploys(t *testing.T, ready, assigned int) {
 	})
 	read("restart candidates", 0, func(ctx context.Context) (int, error) {
 		list, err := store.ListRestartCandidates(ctx, node.ID)
+		return len(list), err
+	})
+	// Every start of a server with an agent node reads these.
+	read("renamed without a node", 0, func(ctx context.Context) (int, error) {
+		list, err := store.ListRenamedWithoutNode(ctx, project.ID)
 		return len(list), err
 	})
 	read("status", 1, func(ctx context.Context) (int, error) {

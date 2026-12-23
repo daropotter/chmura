@@ -260,9 +260,10 @@ A later deployment of the project updates the running application. The node
 runs both versions until the new one is ready, and then
 [stops the earlier one](cluster-state.md#retirement-of-replaced-generations). A
 failed update leaves the earlier version running. This also works when the
-server itself ran the earlier version. Without `agent-node-id`, the worker runs
-only the first deployment of an application. A later one fails before it starts
-with the cause `agent-node-required`, and the running version is not touched.
+server itself ran the earlier version, and when the new manifest gives the
+application another name. Without `agent-node-id`, the worker runs only the
+first deployment of a project. A later one fails before it starts with the cause
+`agent-node-required`, and the running version is not touched.
 
 `node` stays the name of the Kubernetes node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or
@@ -298,9 +299,12 @@ well.
 
 `earlier-versions` lists the versions of earlier deploys that are
 [still in place](cluster-state.md#retirement-of-replaced-generations): during an
-update, after a failed one, and in a slot that the current deploy no longer
-uses. Each entry has its `slot`, revision, `restarts` and process facts. The
-list is absent when there is none. Logs always belong to the current deploy.
+update, after a failed one, and when no node can
+[stop the version](cluster-state.md#retirement-of-replaced-generations) that a
+renamed application replaced. The slot of such a version differs from the
+current one when the update renamed the application. Each entry has its `slot`,
+revision, `restarts` and process facts. The list is absent when there is none.
+Logs always belong to the current deploy.
 
 ## Read application logs
 

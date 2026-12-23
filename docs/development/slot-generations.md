@@ -10,7 +10,9 @@ creates its first desired generation; later admissions must match the current
 slot version. The highest admitted version is the current desired head.
 The [agent path](cluster-state.md#retirement-of-replaced-generations) also
 restarts an earlier version while a newer one is starting. Such a restart takes
-the next slot version but does not replace the newer version.
+the next slot version but does not replace the newer version. A deploy that
+renames the application starts another slot, so slot versions do not order the
+versions of a whole project.
 `CurrentGeneration` reads that head; `GetGeneration` reads a historical record
 by scope, slot and ID. Missing/foreign records return `state.ErrNotFound`.
 

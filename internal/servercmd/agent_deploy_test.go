@@ -21,6 +21,7 @@ import (
 
 	"github.com/daropotter/chmura/internal/cli"
 	"github.com/daropotter/chmura/internal/identity"
+	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
 	"github.com/daropotter/chmura/internal/state/sqlite"
 )
@@ -433,4 +434,173 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	awaitExit(t, deploy(image("d"), port), cli.ExitOK, 10*time.Second, "good update")
 	expect("good update", "d")
 	earlier("good update")
+}
+
+// A manifest that names its application differently is an update of the project:
+// the application under the old name serves until the new one is ready.
+func TestRenamedApplicationReplacesTheEarlierOne(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	serverConfig, target := writeAgentDeployConfig(t, fixture, runtime, "")
+	content, err := os.ReadFile(serverConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentConfig := writeTestFile(t, "agent.json", strings.Replace(string(content), `"agent-node-id":""`, fmt.Sprintf(`"agent-node-id":%q`, fixture.nodeID), 1))
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+	deploy := func(endpoint, name, version string, want int) string {
+		t.Helper()
+		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  %s:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+			name, image(version), port))
+		var diagnostics bytes.Buffer
+		if code := cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, io.Discard, &diagnostics); code != want {
+			t.Fatalf("deploy of %s exited %d, want %d: %s", name, code, want, diagnostics.String())
+		}
+		return diagnostics.String()
+	}
+	// expect waits until exactly these versions run and the status lists the
+	// slots of the earlier ones.
+	expect := func(endpoint, moment string, versions []string, earlier ...string) {
+		t.Helper()
+		var wanted []string
+		for _, version := range versions {
+			wanted = append(wanted, image(version))
+		}
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var out, diagnostics bytes.Buffer
+			if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &out, &diagnostics); code != cli.ExitOK {
+				t.Fatalf("%s: status exited %d: %s", moment, code, diagnostics.String())
+			}
+			got, listed := runtime.running(), strings.Count(out.String(), "Earlier version") == len(earlier)
+			for _, slot := range earlier {
+				listed = listed && strings.Contains(out.String(), slot)
+			}
+			if listed && slices.Equal(got, wanted) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %v run, want %v, with earlier versions %q in status: %s", moment, got, wanted, earlier, out.String())
+			}
+		}
+	}
+
+	// Without an agent the server cannot stop the old name, so it must not start the new one.
+	endpoint, _, stop, done := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", serverConfig))
+	deploy(endpoint, "web", "a", cli.ExitOK)
+	if diagnostics := deploy(endpoint, "site", "b", cli.ExitError); !strings.Contains(diagnostics, "agent-node-required") {
+		t.Fatalf("a renamed application without an agent node does not say what is missing: %s", diagnostics)
+	}
+	expect(endpoint, "renamed without an agent node", []string{"a"}, "web/0")
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "server without an agent node")
+
+	// The agent takes over the application that the server started.
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", agentConfig))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	runtime.exits.Store(true)
+	deploy(endpoint, "site", "b", cli.ExitError)
+	expect(endpoint, "failed rename", []string{"a"}, "web/0")
+	runtime.exits.Store(false)
+	runtime.crash(image("a"))
+	expect(endpoint, "old name restarted after a failed rename", []string{"a"}, "web/0")
+
+	var sawBoth atomic.Bool
+	runtime.onCreate = func() { sawBoth.Store(runtime.count() >= 2) }
+	deploy(endpoint, "shop", "c", cli.ExitOK)
+	expect(endpoint, "renamed", []string{"c"})
+	if !sawBoth.Load() {
+		t.Fatal("the old name stopped before the new one started")
+	}
+	deploy(endpoint, "web", "d", cli.ExitOK)
+	expect(endpoint, "renamed back", []string{"d"})
+}
+
+// earlierRelease is the store as the worker of an earlier release saw it, which
+// did not look for the application under another name.
+type earlierRelease struct{ server.DeployWorkerStore }
+
+func (earlierRelease) ListCurrentGenerations(context.Context, string) ([]state.Generation, error) {
+	return nil, nil
+}
+
+// Earlier releases of a server without an agent node started a renamed
+// application next to the one under the old name.
+func TestAgentTakesOverApplicationsThatTheServerLeftAfterARename(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	serverConfig, target := writeAgentDeployConfig(t, fixture, runtime, "")
+	content, err := os.ReadFile(serverConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentConfig := writeTestFile(t, "agent.json", strings.Replace(string(content), `"agent-node-id":""`, fmt.Sprintf(`"agent-node-id":%q`, fixture.nodeID), 1))
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+
+	store, err := sqlite.Open(ctx, fixture.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.Store = earlierRelease{worker.Store}
+	spaceID, projectID, _ := strings.Cut(target, "/")
+	var last state.RevisionSelection
+	for _, deploy := range []struct{ name, version string }{{"web", "a"}, {"site", "b"}} {
+		accepted, _, err := store.AcceptDeploy(ctx, state.DeployRequest{SpaceID: spaceID, ProjectID: projectID, IdempotencyKey: deploy.name,
+			ExpectedVersion: last.Version, ExpectedRevisionID: last.RevisionID,
+			Manifest: []byte(fmt.Sprintf("version: 1\nname: shop\napplications:\n  %s:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+				deploy.name, image(deploy.version), app.Listener.Addr().(*net.TCPAddr).Port))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = accepted.Selection
+		if err := worker.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := runtime.running(); !slices.Equal(got, []string{image("a"), image("b")}) {
+		t.Fatalf("the earlier release runs %v, want both applications", got)
+	}
+	status := func(endpoint string) string {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &out, &diagnostics); code != cli.ExitOK {
+			t.Fatalf("status exited %d: %s", code, diagnostics.String())
+		}
+		return out.String()
+	}
+
+	endpoint, _, stop, done := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", serverConfig))
+	if out := status(endpoint); runtime.count() != 2 || !strings.Contains(out, "web/0") {
+		t.Fatalf("status hides the application that nothing stops, with %d instances: %s", runtime.count(), out)
+	}
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "upgraded server without an agent node")
+
+	// Nothing noticed that the renamed application failed in the meantime.
+	runtime.crash(image("b"))
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", agentConfig))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	for deadline := time.Now().Add(15 * time.Second); runtime.count() != 1 || !slices.Equal(runtime.running(), []string{image("b")}); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("after the agent took over: %v run in %d instances, want only the renamed application", runtime.running(), runtime.count())
+		}
+	}
+	if out := status(endpoint); strings.Contains(out, "web/0") {
+		t.Fatalf("status still lists the stopped application: %s", out)
+	}
 }

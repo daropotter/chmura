@@ -82,6 +82,9 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 		if err != nil {
 			return server.DeployWorker{}, fmt.Errorf("read agent node: %w", err)
 		}
+		if err := assignRenamed(ctx, database, project.ID, node.ID); err != nil {
+			return server.DeployWorker{}, err
+		}
 	}
 	client, err := k3s.ClientFromKubeconfig(config.Kubeconfig)
 	if err != nil {
@@ -111,6 +114,37 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 				NodeName: config.Node, CPUMilli: config.CPUMilli, MemoryBytes: config.MemoryBytes}, nil
 		},
 	}, nil
+}
+
+// assignRenamed gives the node the applications that an earlier release started
+// without a node and then left running under their old name, so that it can stop
+// them. The node then also gets the current application, because the old one must
+// not stop while nothing supervises its successor. The old ones come last, so a
+// start that was interrupted is repeated. Later deploys assign what they replace.
+func assignRenamed(ctx context.Context, database *sqlite.Store, projectID, nodeID string) error {
+	renamed, err := database.ListRenamedWithoutNode(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("read renamed applications: %w", err)
+	}
+	if len(renamed) == 0 {
+		return nil
+	}
+	current, err := database.ListCurrentGenerations(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("read current applications: %w", err)
+	}
+	current = slices.DeleteFunc(current, func(generation state.Generation) bool {
+		return slices.ContainsFunc(renamed, func(old state.Generation) bool { return old.ID == generation.ID })
+	})
+	for _, generation := range append(current, renamed...) {
+		_, _, err := database.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: nodeID, Scope: projectID,
+			SlotID: generation.SlotID, GenerationID: generation.ID})
+		// A conflict means that another node already has it.
+		if err != nil && !errors.Is(err, state.ErrConflict) {
+			return fmt.Errorf("assign renamed application: %w", err)
+		}
+	}
+	return nil
 }
 
 type projectDeployStore struct {

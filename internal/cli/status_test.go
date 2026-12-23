@@ -149,7 +149,8 @@ func TestStatusReadsCurrentProjectDeploymentThroughHTTPS(t *testing.T) {
 		t.Fatalf("status omitted the earlier version or its failure: %s", earlier)
 	}
 
-	// A ready version replaces only the one in its own slot.
+	// No node has the version under the old name, so nothing stops it when the
+	// renamed application is ready.
 	prepared, err = server.PrepareDeploy(ctx, store, next.Operation.ID)
 	if err != nil {
 		t.Fatal(err)

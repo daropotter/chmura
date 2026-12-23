@@ -8,8 +8,9 @@ type ProjectStatus struct {
 	EarlierVersions []EarlierVersionStatus `json:"earlier-versions,omitempty"`
 }
 
-// EarlierVersionStatus describes a version that its slot keeps, because no
-// newer version of that slot has become ready.
+// EarlierVersionStatus describes a version that the project keeps, because no
+// newer version has become ready or because no node was told to stop it. Its slot
+// differs from the current deploy's when that deploy renamed the application.
 type EarlierVersionStatus struct {
 	Slot            string               `json:"slot"`
 	RevisionID      string               `json:"revision-id"`
