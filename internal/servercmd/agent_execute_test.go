@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -35,6 +36,7 @@ type nodeRuntime struct {
 	creates    atomic.Int32
 	exits      atomic.Bool
 	pod        atomic.Pointer[corev1.Pod]
+	onCreate   func() // runs before a created pod is returned
 }
 
 func newNodeRuntime(t *testing.T) *nodeRuntime {
@@ -73,6 +75,9 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			}
 			pod.Status.ContainerStatuses = []corev1.ContainerStatus{container}
 			runtime.pod.Store(&pod)
+			if runtime.onCreate != nil {
+				runtime.onCreate()
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(&pod)
 		case r.URL.Query().Get("watch") == "true":
@@ -103,6 +108,7 @@ type assignedDeploy struct {
 	projectID string
 	operation string
 	ready     atomic.Bool
+	passed    atomic.Int32 // readiness checks answered while ready
 }
 
 func assignDeploy(t *testing.T, fixture enrolledAgentFixture) *assignedDeploy {
@@ -112,7 +118,9 @@ func assignDeploy(t *testing.T, fixture enrolledAgentFixture) *assignedDeploy {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if !deploy.ready.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
+		deploy.passed.Add(1)
 	}))
 	t.Cleanup(app.Close)
 	store, err := sqlite.Open(ctx, fixture.statePath)
@@ -218,20 +226,22 @@ func TestAgentReportsAStartupFailure(t *testing.T) {
 func TestAgentKeepsWorkingWhileDisconnected(t *testing.T) {
 	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
 	deploy := assignDeploy(t, fixture)
+	deploy.ready.Store(true)
 	proxy := newFaultProxy(t, fixture.agentAddress)
+	// The connection is lost before the server can hear about the process.
+	runtime.onCreate = proxy.cut
 	lines, _, done := startAgentConnectLines(t, executorArgs(proxy.address, fixture, runtime)...)
 	awaitConnected(t, lines)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
-			break
-		} else if time.Now().After(deadline) {
-			t.Fatalf("agent did not report the process: %v", err)
+	for deadline := time.Now().Add(10 * time.Second); deploy.passed.Load() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a disconnected agent did not check readiness, so its startup deadline passes unobserved")
 		}
 	}
-	proxy.cut()
-	// First readiness happens while no connection can carry it.
-	deploy.ready.Store(true)
+	if _, err := deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("the server heard about the process while disconnected: %v", err)
+	}
 	stillRunning(t, done, time.Second, "disconnected agent")
+	// Only the readiness that the agent saw while disconnected can complete the deploy now.
 	deploy.ready.Store(false)
 	proxy.mode.Store(proxyForward)
 	awaitConnected(t, lines)

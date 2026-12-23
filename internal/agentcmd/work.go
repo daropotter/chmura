@@ -112,9 +112,8 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 	}
 }
 
-// send queues a report and waits until the control plane answers it, across
-// as many sessions as that takes. An assignment has one report at a time.
-func (w *nodeWork) send(ctx context.Context, report *agentv1.AssignmentReport) (bool, error) {
+// queue hands a report to the current or next session, after the earlier ones.
+func (w *nodeWork) queue(report *agentv1.AssignmentReport) *pendingReport {
 	pending := &pendingReport{report: report, answer: make(chan bool, 1)}
 	w.mu.Lock()
 	w.reports = append(w.reports, pending)
@@ -123,6 +122,13 @@ func (w *nodeWork) send(ctx context.Context, report *agentv1.AssignmentReport) (
 	case w.wake <- struct{}{}:
 	default:
 	}
+	return pending
+}
+
+// send queues a report and waits until the control plane answers it, across
+// as many sessions as that takes.
+func (w *nodeWork) send(ctx context.Context, report *agentv1.AssignmentReport) (bool, error) {
+	pending := w.queue(report)
 	select {
 	case recorded := <-pending.answer:
 		return recorded, nil
@@ -164,8 +170,8 @@ func (w *nodeWork) answered(session int, result *agentv1.AssignmentReportResult)
 var errReportRefused = errors.New("the installation refused the reported process because the assignment is obsolete or already bound")
 
 // assignedStore presents one assignment to the k3s engine. It keeps the facts
-// that the control plane acknowledged and turns new ones into reports. Only
-// one run uses it at a time.
+// that the control plane recorded or that this agent observed, and turns new
+// ones into reports. Only one run uses it at a time.
 type assignedStore struct {
 	work       *nodeWork
 	version    int64
@@ -208,8 +214,14 @@ func (s *assignedStore) GetProcess(ctx context.Context, _, _, _ string) (state.P
 }
 
 func (s *assignedStore) RecordDeployProcess(ctx context.Context, _ state.DeployGenerationSelection, observed state.ProcessObservation) (state.Process, bool, error) {
-	if err := s.report(ctx, &agentv1.AssignmentReport{ProcessIdentity: observed.Identity,
-		StartedAt: timestamppb.New(observed.StartedAt), EverReady: observed.EverReady}); err != nil {
+	report := &agentv1.AssignmentReport{Version: s.version, ProcessIdentity: observed.Identity,
+		StartedAt: timestamppb.New(observed.StartedAt), EverReady: observed.EverReady}
+	if !observed.EverReady {
+		// The startup clock already runs, so readiness checks must not wait for
+		// the server. The report that decides the deploy repeats these facts and
+		// is refused if the server cannot accept them.
+		s.work.queue(report)
+	} else if err := s.report(ctx, report); err != nil {
 		return state.Process{}, false, err
 	}
 	s.process = s.newProcess(observed.Identity, observed.StartedAt, observed.EverReady)
@@ -221,12 +233,11 @@ func (s *assignedStore) RecordStartupFailure(ctx context.Context, failure state.
 	if failure.Terminal.Cause == state.ProcessStartupTimeout {
 		cause = agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT
 	}
-	return s.report(ctx, &agentv1.AssignmentReport{ProcessIdentity: failure.Identity, StartedAt: timestamppb.New(failure.StartedAt),
+	return s.report(ctx, &agentv1.AssignmentReport{Version: s.version, ProcessIdentity: failure.Identity, StartedAt: timestamppb.New(failure.StartedAt),
 		StartupFailure: &agentv1.StartupFailure{Cause: cause, OccurredAt: timestamppb.New(failure.Terminal.OccurredAt), Evidence: failure.Terminal.Evidence}})
 }
 
 func (s *assignedStore) report(ctx context.Context, report *agentv1.AssignmentReport) error {
-	report.Version = s.version
 	recorded, err := s.work.send(ctx, report)
 	if err != nil {
 		return err
