@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,17 +166,24 @@ func TestDeployOnK3s(t *testing.T) {
 	requireReadySmokeDeploy(t, func(args ...string) string { return run(t, endpoint, args...) }, target, id)
 }
 
-// TestAgentDeployOnK3s is an opt-in acceptance test of the whole agent path
-// from an empty installation, with the commands an operator would use.
-func TestAgentDeployOnK3s(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	k3s := newK3sTarget(t, ctx)
+// k3sInstallation is an installation built from nothing with the commands an
+// operator would use. Its project runs on the agent of one enrolled node.
+type k3sInstallation struct {
+	k3sTarget
+	ctx                            context.Context
+	token                          []byte
+	cert, endpoint, target, nodeID string
+	connectArgs                    []string
+	store                          *sqlite.Store
+}
 
+func newK3sInstallation(t *testing.T, ctx context.Context) *k3sInstallation {
+	t.Helper()
+	k := &k3sInstallation{k3sTarget: newK3sTarget(t, ctx), ctx: ctx}
 	dir := t.TempDir()
 	path, tokenPath := filepath.Join(dir, "state.db"), filepath.Join(dir, "credential")
-	token := writeBootstrapFixture(t, tokenPath)
-	t.Setenv("CHMURA_TOKEN", string(token))
+	k.token = writeBootstrapFixture(t, tokenPath)
+	t.Setenv("CHMURA_TOKEN", string(k.token))
 	if code := Execute(ctx, initArgs(path, tokenPath), &bytes.Buffer{}, &bytes.Buffer{}); code != cli.ExitOK {
 		t.Fatalf("bootstrap exited %d", code)
 	}
@@ -183,78 +191,114 @@ func TestAgentDeployOnK3s(t *testing.T) {
 	caCert, caKey, _ := writeNodeCAFixture(t)
 	serveArgs := append(stateServeArgs(cert, key, path), "--node-ca-cert", caCert, "--node-ca-key", caKey, "--agent-listen", "127.0.0.1:0")
 	endpoint, _, stop, done := runAgentListenerServer(t, serveArgs)
-	run := func(args ...string) string {
-		t.Helper()
-		return runCLI(t, ctx, token, cert, endpoint, args...)
-	}
+	k.cert, k.endpoint = cert, endpoint
 
-	clusterID := strings.TrimSpace(run("cluster", "create", "home"))
-	run("cluster", "apply", clusterID, "--file", writeTestFile(t, "cluster.yaml", "version: 1\nruntime: {engine: k3s}\nlocations: {room-a: {}}\n"))
+	clusterID := strings.TrimSpace(k.run(t, "cluster", "create", "home"))
+	k.run(t, "cluster", "apply", clusterID, "--file", writeTestFile(t, "cluster.yaml", "version: 1\nruntime: {engine: k3s}\nlocations: {room-a: {}}\n"))
 	joinToken, identityDir := filepath.Join(dir, "join-token"), filepath.Join(dir, "identity")
-	run("node", "token", "create", "--cluster", clusterID, "--location", "room-a", "--token-file", joinToken, "--ttl", "5m")
+	k.run(t, "node", "token", "create", "--cluster", clusterID, "--location", "room-a", "--token-file", joinToken, "--ttl", "5m")
 	var joined, diagnostics bytes.Buffer
 	if code := agentcmd.Execute(ctx, []string{"join", "--url", endpoint, "--ca-cert", cert, "--token-file", joinToken, "--identity-dir", identityDir},
 		&joined, &diagnostics); code != 0 {
 		t.Fatalf("join exited %d: %s", code, diagnostics.String())
 	}
-	nodeID := strings.TrimSpace(joined.String())
-	spaceID := strings.TrimSpace(run("space", "create", "staging", "--cluster", "home"))
-	projectID := strings.TrimSpace(run("project", "create", spaceID+"/smoke"))
+	k.nodeID = strings.TrimSpace(joined.String())
+	spaceID := strings.TrimSpace(k.run(t, "space", "create", "staging", "--cluster", "home"))
+	projectID := strings.TrimSpace(k.run(t, "project", "create", spaceID+"/smoke"))
+	k.target = spaceID + "/" + projectID
 	stop()
 	awaitExit(t, done, 130, 10*time.Second, "first server")
 
-	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(serveArgs, "--deploy-config", k3s.writeDeployConfig(t, spaceID, projectID, nodeID)))
-	connectArgs := append([]string{"--address", agentAddress, "--ca-cert", cert, "--identity-dir", identityDir, "--kubeconfig", k3s.kubeconfig}, fastReconnect...)
-	_, stopAgent, agentDone := startAgentConnect(t, connectArgs...)
-	target := spaceID + "/" + projectID
-	id := strings.TrimSpace(run("deploy", target, "--file", writeTestFile(t, "chmura.yaml", k3sSmokeManifest)))
-	requireReadySmokeDeploy(t, run, target, id)
-
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(serveArgs, "--deploy-config", k.writeDeployConfig(t, spaceID, projectID, k.nodeID)))
+	k.endpoint = endpoint
+	k.connectArgs = append([]string{"--address", agentAddress, "--ca-cert", cert, "--identity-dir", identityDir, "--kubeconfig", k.kubeconfig}, fastReconnect...)
 	store, err := sqlite.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
-	if assignments, err := store.ListNodeAssignments(ctx, nodeID); err != nil || len(assignments) != 1 || assignments[0].Generation.OperationID != id {
+	t.Cleanup(func() { store.Close() })
+	k.store = store
+	return k
+}
+
+func (k *k3sInstallation) run(t *testing.T, args ...string) string {
+	t.Helper()
+	return runCLI(t, k.ctx, k.token, k.cert, k.endpoint, args...)
+}
+
+func (k *k3sInstallation) deploy(t *testing.T, manifest string) string {
+	t.Helper()
+	return strings.TrimSpace(k.run(t, "deploy", k.target, "--file", writeTestFile(t, "chmura.yaml", manifest)))
+}
+
+// onlyPod returns the single instance of the application.
+func (k *k3sInstallation) onlyPod(t *testing.T) corev1.Pod {
+	t.Helper()
+	pods, err := k.client.Pods(k.namespace).List(k.ctx, metav1.ListOptions{})
+	if err != nil || len(pods.Items) != 1 || pods.Items[0].Spec.NodeName != k.node {
+		t.Fatalf("want one instance on %s: %+v, %v", k.node, pods, err)
+	}
+	return pods.Items[0]
+}
+
+// awaitSettled waits until the node has stopped every version it must stop.
+func (k *k3sInstallation) awaitSettled(t *testing.T) corev1.Pod {
+	t.Helper()
+	for {
+		retirements, err := k.store.ListNodeRetirements(k.ctx, k.nodeID)
+		if err != nil {
+			t.Fatalf("earlier versions were not stopped: %v", err)
+		}
+		if len(retirements) == 0 {
+			return k.onlyPod(t)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// awaitStatus waits until the status shows every wanted line.
+func (k *k3sInstallation) awaitStatus(t *testing.T, want ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		status, missing := k.run(t, "status", k.target), false
+		for _, line := range want {
+			missing = missing || !strings.Contains(status, line)
+		}
+		if !missing {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status does not show %q: %s", want, status)
+		}
+	}
+}
+
+// TestAgentDeployOnK3s is an opt-in acceptance test of the whole agent path.
+func TestAgentDeployOnK3s(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	k3s := newK3sInstallation(t, ctx)
+	_, stopAgent, agentDone := startAgentConnect(t, k3s.connectArgs...)
+	id := k3s.deploy(t, k3sSmokeManifest)
+	requireReadySmokeDeploy(t, func(args ...string) string { return k3s.run(t, args...) }, k3s.target, id)
+	if assignments, err := k3s.store.ListNodeAssignments(ctx, k3s.nodeID); err != nil || len(assignments) != 1 || assignments[0].Generation.OperationID != id {
 		t.Fatalf("the deploy was not assigned to the node: %+v, %v", assignments, err)
 	}
-	onlyPod := func() string {
-		t.Helper()
-		pods, err := k3s.client.Pods(k3s.namespace).List(ctx, metav1.ListOptions{})
-		if err != nil || len(pods.Items) != 1 || pods.Items[0].Spec.NodeName != k3s.node {
-			t.Fatalf("want one instance on %s: %+v, %v", k3s.node, pods, err)
-		}
-		return string(pods.Items[0].UID)
-	}
-	original := onlyPod()
+	original := k3s.onlyPod(t).UID
 	stopAgent()
 	awaitExit(t, agentDone, 130, 10*time.Second, "agent")
-	_, _, agentDone = startAgentConnect(t, connectArgs...)
+	_, _, agentDone = startAgentConnect(t, k3s.connectArgs...)
 	stillRunning(t, agentDone, 2*time.Second, "restarted agent")
-	if onlyPod() != original {
+	if k3s.onlyPod(t).UID != original {
 		t.Fatal("a restarted agent replaced the running instance")
 	}
 
-	// awaitSettled waits until the node has stopped every version it must stop.
-	awaitSettled := func() string {
-		t.Helper()
-		for {
-			retirements, err := store.ListNodeRetirements(ctx, nodeID)
-			if err != nil {
-				t.Fatalf("earlier versions were not stopped: %v", err)
-			}
-			if len(retirements) == 0 {
-				return onlyPod()
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
 	updated := strings.Replace(k3sSmokeManifest, "path: /}", "path: /index.html}", 1)
-	id = strings.TrimSpace(run("deploy", target, "--file", writeTestFile(t, "chmura.yaml", updated)))
-	if status := run("status", target); id == "" || !strings.Contains(status, id) || !strings.Contains(status, string(state.OperationSucceeded)) {
+	id = k3s.deploy(t, updated)
+	if status := k3s.run(t, "status", k3s.target); id == "" || !strings.Contains(status, id) || !strings.Contains(status, string(state.OperationSucceeded)) {
 		t.Fatalf("status omitted the successful update: %s", status)
 	}
-	second := awaitSettled()
+	second := k3s.awaitSettled(t).UID
 	if second == original {
 		t.Fatal("the update left the first version running")
 	}
@@ -262,12 +306,79 @@ func TestAgentDeployOnK3s(t *testing.T) {
 	// Nothing listens on this port, so the version runs but never becomes ready.
 	broken := strings.Replace(updated, "number: 80,", "number: 81,", 1)
 	broken = strings.Replace(broken, "    health:\n", "    health:\n      startup-timeout: 5s\n", 1)
-	diagnostics.Reset()
-	args := []string{"deploy", target, "--file", writeTestFile(t, "chmura.yaml", broken), "--endpoint", endpoint, "--ca-cert", cert}
+	var diagnostics bytes.Buffer
+	args := []string{"deploy", k3s.target, "--file", writeTestFile(t, "chmura.yaml", broken), "--endpoint", k3s.endpoint, "--ca-cert", k3s.cert}
 	if code := cli.ExecuteContext(ctx, args, &bytes.Buffer{}, &diagnostics); code != cli.ExitError || !strings.Contains(diagnostics.String(), string(state.ProcessStartupTimeout)) {
 		t.Fatalf("the broken update exited %d: %s", code, diagnostics.String())
 	}
-	if awaitSettled() != second {
+	if k3s.awaitSettled(t).UID != second {
 		t.Fatal("a failed update did not leave the earlier version running")
+	}
+}
+
+// TestAgentRestartOnK3s is an opt-in acceptance test of the restart of an
+// application that fails after it was ready. It needs kubectl to end a process.
+func TestAgentRestartOnK3s(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	k3s := newK3sInstallation(t, ctx)
+	_, stopAgent, agentDone := startAgentConnect(t, k3s.connectArgs...)
+	k3s.deploy(t, k3sSmokeManifest)
+	exit := func(pod corev1.Pod) {
+		t.Helper()
+		if out, err := exec.CommandContext(ctx, "kubectl", "--kubeconfig", k3s.kubeconfig, "--namespace", k3s.namespace,
+			"exec", pod.Name, "--", "nginx", "-s", "stop").CombinedOutput(); err != nil {
+			t.Fatalf("stop the application: %v: %s", err, out)
+		}
+	}
+	failedAt := func(pod corev1.Pod) time.Time {
+		t.Helper()
+		for {
+			current, err := k3s.client.Pods(k3s.namespace).Get(ctx, pod.Name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("read the failed instance: %v", err)
+			}
+			if ended := current.Status.ContainerStatuses[0].State.Terminated; ended != nil {
+				return ended.FinishedAt.Time
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	first := k3s.onlyPod(t)
+	exit(first)
+	k3s.awaitStatus(t, "Restarts: 1", "First readiness recorded: yes")
+	second := k3s.awaitSettled(t)
+	if second.UID == first.UID || second.Spec.Containers[0].Image != first.Spec.Containers[0].Image {
+		t.Fatal("the restart did not replace the failed instance with the same version")
+	}
+	if logs := k3s.run(t, "logs", k3s.target); !strings.Contains(logs, `"GET / HTTP/1.1" 200`) {
+		t.Fatal("logs do not follow the restarted process")
+	}
+
+	// The agent finds a failure from the time it was away. It is the second in
+	// a row, so the restart waits.
+	stopAgent()
+	awaitExit(t, agentDone, 130, 10*time.Second, "agent")
+	exit(second)
+	ended := failedAt(second)
+	startAgentConnect(t, k3s.connectArgs...)
+	k3s.awaitStatus(t, "Restarts: 2", "First readiness recorded: yes")
+	third := k3s.awaitSettled(t)
+	if waited := third.CreationTimestamp.Sub(ended); third.UID == second.UID || waited < 9*time.Second {
+		t.Fatalf("the second failure in a row was restarted after %s", waited)
+	}
+
+	// This version answers its readiness check, but its healthy rule fails
+	// while the process keeps running.
+	unhealthy := strings.Replace(k3sSmokeManifest, "        http: {port: http, path: /}\n",
+		"        http: {port: http, path: /}\n      healthy:\n        unhealthy-failures: 2\n        check:\n          http: {port: http, path: /missing}\n          interval: 1s\n", 1)
+	k3s.deploy(t, unhealthy)
+	k3s.awaitStatus(t, "Restarts: 1", string(state.ProcessUnhealthy))
+	k3s.deploy(t, k3sSmokeManifest)
+	last := k3s.awaitSettled(t)
+	time.Sleep(3 * time.Second)
+	if k3s.onlyPod(t).UID != last.UID || strings.Contains(k3s.run(t, "status", k3s.target), "Restarts:") {
+		t.Fatal("a working version was restarted")
 	}
 }
