@@ -27,8 +27,7 @@ func currentDeployGeneration(ctx context.Context, db interface {
 	var currentRevision, currentGeneration bool
 	key := deployRecordKey(selection.OperationID)
 	err := db.QueryRowContext(ctx, `SELECT g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent, o.status,
-		`+deploySelectionIsCurrent+`, NOT EXISTS (SELECT 1 FROM generations newer
-			WHERE newer.scope = g.scope AND newer.slot_id = g.slot_id AND newer.version > g.version)
+		`+deploySelectionIsCurrent+`, NOT `+generationIsReplaced+`
 		FROM `+deployRevisionJoin+`
 		JOIN operations o ON o.id = s.operation_id AND o.scope = s.project_id AND o.kind = 'deploy'
 		JOIN projects p ON p.id = s.project_id

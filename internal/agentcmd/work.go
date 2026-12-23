@@ -28,8 +28,7 @@ type nodeWork struct {
 
 	mu      sync.Mutex
 	started map[int64]context.CancelFunc
-	runs    map[int64]<-chan struct{}   // closed when the version's run ends
-	slots   map[[2]string]chan struct{} // closed when the slot's latest run ends
+	runs    map[int64]<-chan struct{} // closed when the version's run ends
 	retired map[int64]*retirement
 	reports []*pendingReport
 	wake    chan struct{}
@@ -51,12 +50,13 @@ type pendingReport struct {
 func newNodeWork(ctx context.Context, supervisor *k3s.Supervisor, diagnostics io.Writer) *nodeWork {
 	return &nodeWork{ctx: ctx, supervisor: supervisor, diagnostics: diagnostics,
 		started: make(map[int64]context.CancelFunc), runs: make(map[int64]<-chan struct{}),
-		slots: make(map[[2]string]chan struct{}), retired: make(map[int64]*retirement), wake: make(chan struct{}, 1)}
+		retired: make(map[int64]*retirement), wake: make(chan struct{}, 1)}
 }
 
 // apply starts newly assigned work, stops supervising work that is no longer
-// assigned, and stops the processes of retired versions. A process that is in
-// neither list keeps running: it serves until its successor is ready.
+// assigned, and stops the processes of retired versions. Two assignments of one
+// slot run side by side during an update. The server sends a restart only after
+// the instance it replaces is gone.
 func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -81,14 +81,10 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 			waiting++
 			continue
 		}
-		slot := [2]string{assignment.GetProjectId(), assignment.GetSlotId()}
-		previous, done := w.slots[slot], make(chan struct{})
-		w.slots[slot], w.runs[assignment.GetVersion()] = done, done
+		done := make(chan struct{})
+		w.runs[assignment.GetVersion()] = done
 		w.running.Go(func() {
 			defer close(done)
-			if previous != nil {
-				<-previous
-			}
 			w.run(ctx, assignment)
 		})
 	}

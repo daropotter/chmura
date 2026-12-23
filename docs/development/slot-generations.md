@@ -8,6 +8,9 @@ store does not normalize names or create spaces/projects.
 A slot is represented by its generation history. `ExpectedVersion: 0` explicitly
 creates its first desired generation; later admissions must match the current
 slot version. The highest admitted version is the current desired head.
+The [agent path](cluster-state.md#retirement-of-replaced-generations) also
+restarts an earlier version while a newer one is starting. Such a restart takes
+the next slot version but does not replace the newer version.
 `CurrentGeneration` reads that head; `GetGeneration` reads a historical record
 by scope, slot and ID. Missing/foreign records return `state.ErrNotFound`.
 

@@ -19,13 +19,11 @@ const restartKeyPrefix = "restart:"
 // maxListedFailures bounds the history of one candidate.
 const maxListedFailures = 16
 
-// generationNeedsRestart selects a newest generation g whose process exited,
-// became unhealthy or was lost. A deploy that never became ready has failed instead, and a
-// missed startup deadline is a failure as well.
-const generationNeedsRestart = `NOT ` + generationIsReplaced + ` AND EXISTS (SELECT 1 FROM process_terminals t
-	JOIN generation_processes p USING (scope, slot_id, generation_id)
-	WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy', 'instance-lost')
-	AND (p.ever_ready = 1 OR g.key_hash GLOB '` + restartKeyPrefix + `*'))`
+// generationNeedsRestart selects a generation g that its slot keeps and whose
+// process exited, became unhealthy or was lost. A version that was never ready
+// has failed instead, and a missed startup deadline is a failure as well.
+const generationNeedsRestart = `NOT ` + generationMustStop + ` AND ` + versionWasReady + ` AND EXISTS (SELECT 1 FROM process_terminals t
+	WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy', 'instance-lost'))`
 
 // ListRestartCandidates returns the failed assignments of a node that a
 // restart may replace. The caller decides when.
@@ -46,11 +44,12 @@ func (s *Store) ListRestartCandidates(ctx context.Context, nodeID string) ([]sta
 }
 
 func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]state.ProcessFailure, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, t.recorded_at, g.key_hash GLOB '`+restartKeyPrefix+`*' FROM generations g
+	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, t.recorded_at FROM generations g
 		JOIN generation_processes p ON p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id
 		JOIN process_terminals t ON t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
-		WHERE g.scope = ? AND g.slot_id = ? AND g.version <= ? ORDER BY g.version DESC LIMIT ?`,
-		head.Scope, head.SlotID, head.Version, maxListedFailures)
+		WHERE g.scope = ? AND g.slot_id = ? AND g.origin_version = (SELECT origin_version FROM generations WHERE scope = g.scope AND slot_id = g.slot_id AND id = ?)
+		ORDER BY g.version DESC LIMIT ?`,
+		head.Scope, head.SlotID, head.ID, maxListedFailures)
 	if err != nil {
 		return nil, fmt.Errorf("list process failures: %w", err)
 	}
@@ -58,8 +57,7 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 	var failures []state.ProcessFailure
 	for rows.Next() {
 		var started, failed, recorded string
-		var restart bool
-		if err := rows.Scan(&started, &failed, &recorded, &restart); err != nil {
+		if err := rows.Scan(&started, &failed, &recorded); err != nil {
 			return nil, fmt.Errorf("read process failure: %w", err)
 		}
 		var failure state.ProcessFailure
@@ -73,9 +71,6 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 			return nil, fmt.Errorf("read process failure receipt time: %w", err)
 		}
 		failures = append(failures, failure)
-		if !restart {
-			break
-		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list process failures: %w", err)
@@ -87,8 +82,9 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 // node. One transaction records the restart operation, the generation and its
 // assignment, so no unfinished restart can remain. The operation is complete at
 // once: it orders the restart, and the successor's process shows the outcome.
-// A generation that did not fail or that was already replaced conflicts, also
-// after a lost response.
+// The version of the successor is the slot's next one, also when a newer version
+// is starting, and it does not replace that version. A generation that did not
+// fail, was already restarted or must stop conflicts, also after a lost response.
 func (s *Store) RestartAssigned(ctx context.Context, request state.RestartAssignedRequest) (state.NodeAssignment, error) {
 	assignment, err := s.restartAssigned(ctx, request)
 	if err != nil && ctx.Err() != nil {
@@ -125,8 +121,10 @@ func (s *Store) restartAssigned(ctx context.Context, request state.RestartAssign
 		request.OperationID, request.Scope, key, state.RestartOperationKind, request.Intent, result); err != nil {
 		return state.NodeAssignment{}, fmt.Errorf("record restart operation: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		request.Scope, request.SlotID, request.OperationID, request.OperationID, key, previous.Generation.Version+1, request.Intent); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, intent, origin_version, version)
+		SELECT scope, slot_id, ?, ?, ?, ?, origin_version, (SELECT MAX(version) + 1 FROM generations WHERE scope = g.scope AND slot_id = g.slot_id)
+		FROM generations g WHERE scope = ? AND slot_id = ? AND id = ?`,
+		request.OperationID, request.OperationID, key, request.Intent, request.Scope, request.SlotID, previous.Generation.ID); err != nil {
 		return state.NodeAssignment{}, fmt.Errorf("record restarted generation: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO node_assignments (scope, slot_id, generation_id, node_id, version)

@@ -176,7 +176,7 @@ func TestNodeAssignmentMigrationPreservesEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE node_assignments; PRAGMA user_version = 15;"); err != nil {
+	if _, err := db.Exec("DROP TABLE node_assignments; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 15;"); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)
@@ -238,7 +238,7 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	observe(admit("one", 0), true)
 	expect("first version ready", []int64{1}, nil)
 	two := admit("two", 1)
-	expect("second version starting", []int64{2}, nil)
+	expect("second version starting", []int64{1, 2}, nil)
 	if err := store.RecordNodeRetirement(ctx, node.ID, 1); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("the serving version was recorded as stopped: %v", err)
 	}
@@ -246,10 +246,10 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	if _, _, err := store.RecordProcessTerminal(ctx, terminalObservation(two, state.ProcessStartupTimeout)); err != nil {
 		t.Fatal(err)
 	}
-	expect("second version failed", nil, []int64{2})
+	expect("second version failed", []int64{1}, []int64{2})
 	admit("three", 2)
 	four := admit("four", 3)
-	expect("third version superseded before readiness", []int64{4}, []int64{2, 3})
+	expect("third version superseded before readiness", []int64{1, 4}, []int64{2, 3})
 	observe(four, true)
 	expect("fourth version ready", []int64{4}, []int64{1, 2, 3})
 
@@ -273,7 +273,7 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	if _, _, err := store.RecordProcessTerminal(ctx, terminalObservation(five, state.ProcessExited)); err != nil {
 		t.Fatal(err)
 	}
-	expect("fifth version exited during startup", nil, []int64{1, 3})
+	expect("fifth version exited during startup", []int64{4}, []int64{1, 3})
 	admit("six", 5)
-	expect("sixth version starting", []int64{6}, []int64{1, 3, 5})
+	expect("sixth version starting", []int64{4, 6}, []int64{1, 3, 5})
 }

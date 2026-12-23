@@ -70,6 +70,9 @@ var instanceLostSchema string
 //go:embed terminal_recorded.sql
 var terminalRecordedSchema string
 
+//go:embed generation_origin.sql
+var generationOriginSchema string
+
 // Store owns one database handle. Independent handles share database uniqueness
 // constraints; the connection limit is not a distributed ownership mechanism.
 type Store struct{ db *sql.DB }
@@ -204,7 +207,12 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, terminalRecordedSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 19:
+		if _, err := tx.ExecContext(ctx, generationOriginSchema); err != nil {
+			return err
+		}
+	case 20:
 	default:
 		return fmt.Errorf("unsupported state schema version %d", version)
 	}

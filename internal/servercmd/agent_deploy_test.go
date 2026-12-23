@@ -343,3 +343,72 @@ func TestRestartDelayDoesNotTrustTheNode(t *testing.T) {
 		})
 	}
 }
+
+func TestLastWorkingVersionKeepsRunning(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	app, closed := httptest.NewServer(http.NotFoundHandler()), httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	port, closedPort := app.Listener.Addr().(*net.TCPAddr).Port, closed.Listener.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+	deploy := func(image string, port int) <-chan int {
+		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n", image, port))
+		done := make(chan int, 1)
+		go func() {
+			done <- cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, io.Discard, io.Discard)
+		}()
+		return done
+	}
+	// expect waits until exactly these versions run.
+	expect := func(moment string, versions ...string) {
+		t.Helper()
+		var wanted []string
+		for _, version := range versions {
+			wanted = append(wanted, image(version))
+		}
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			got := runtime.running()
+			if slices.Equal(got, wanted) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %v run, want %v", moment, got, wanted)
+			}
+		}
+	}
+	awaitExit(t, deploy(image("a"), port), cli.ExitOK, 10*time.Second, "first deploy")
+
+	// An update starts and does not become ready. The version that serves fails
+	// in the meantime and must come back.
+	pending := deploy(image("b"), closedPort)
+	expect("update starting", "a", "b")
+	runtime.crash(image("a"))
+	expect("serving version failed", "b")
+	expect("serving version restarted during the update", "a", "b")
+
+	// The next deploy cancels the update, but fails before it starts.
+	awaitExit(t, deploy("ghcr.io/acme/web:latest", port), cli.ExitError, 10*time.Second, "deploy without a digest")
+	awaitExit(t, pending, cli.ExitError, 5*time.Second, "superseded update")
+	expect("superseded update stopped", "a")
+
+	// The serving version is waiting for its next restart when a bad update comes.
+	runtime.exits.Store(true)
+	runtime.crash(image("a"))
+	expect("serving version failed again")
+	awaitExit(t, deploy(image("c"), port), cli.ExitError, 10*time.Second, "failed update")
+	runtime.exits.Store(false)
+	for deadline := time.Now().Add(25 * time.Second); !slices.Equal(runtime.running(), []string{image("a")}); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the last working version did not come back: %v run", runtime.running())
+		}
+	}
+	awaitExit(t, deploy(image("d"), port), cli.ExitOK, 10*time.Second, "good update")
+	expect("good update", "d")
+}

@@ -17,7 +17,7 @@ import (
 // RecordProcess binds immutable runtime identity/start and monotonically retains
 // first readiness. The boolean means a new observation receipt was committed,
 // even when its facts were already known. Matching retries return stored facts.
-// Fresh writes require the current desired generation; historical replays grant
+// Fresh writes require the slot head or a generation its node must still run; historical replays grant
 // no right to resume a superseded or terminal process. A terminal decision
 // rejects fresh observations; old receipts return the terminal snapshot.
 // A canceled/lost response may follow commit; repeat the same request to recover.
@@ -106,8 +106,8 @@ func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservat
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read process slot head: %w", err)
 	}
-	if head.ID != request.GenerationID {
-		return state.Process{}, false, state.ErrConflict
+	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID); err != nil {
+		return state.Process{}, false, err
 	}
 	if !bound {
 		identityHash := sha256.Sum256(request.Identity)
@@ -155,6 +155,21 @@ func (s *Store) GetProcess(ctx context.Context, scope, slot, generation string) 
 		return state.Process{}, fmt.Errorf("read retained process: %w", err)
 	}
 	return process, nil
+}
+
+// checkKeptGeneration accepts facts about the slot head, or about a generation
+// that a node runs behind it, unless that generation must stop.
+func checkKeptGeneration(ctx context.Context, tx *sql.Tx, head state.Generation, id string) error {
+	var kept bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations g WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?
+		AND (g.id = ? OR EXISTS (SELECT 1 FROM node_assignments a WHERE a.scope = g.scope AND a.slot_id = g.slot_id AND a.generation_id = g.id))
+		AND NOT `+generationMustStop+`)`, head.Scope, head.SlotID, id, head.ID).Scan(&kept); err != nil {
+		return fmt.Errorf("read kept generation: %w", err)
+	}
+	if !kept {
+		return state.ErrConflict
+	}
+	return nil
 }
 
 const selectProcess = `SELECT p.scope, p.slot_id, p.generation_id, p.identity, p.started_at, p.ever_ready,

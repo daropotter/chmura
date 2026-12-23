@@ -69,7 +69,7 @@ func TestBootstrapAdminUpgradesExistingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE node_assignments; DROP TABLE nodes; DROP TABLE node_join_tokens; DROP TABLE cluster_declarations; DROP TABLE bootstrap_admin; PRAGMA user_version = 10;"); err != nil {
+	if _, err := db.Exec("DROP TABLE node_assignments; DROP TABLE nodes; DROP TABLE node_join_tokens; DROP TABLE cluster_declarations; DROP TABLE bootstrap_admin; ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 10;"); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)
