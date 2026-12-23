@@ -45,7 +45,7 @@ func newNodeTokenCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			httpClient, err := installationHTTPClient(caFile)
+			httpClient, err := apiclient.HTTPClientWithCA(caFile)
 			if err != nil {
 				return &usageError{err}
 			}

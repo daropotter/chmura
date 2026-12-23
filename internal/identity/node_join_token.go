@@ -9,6 +9,9 @@ import (
 
 const nodeJoinTokenPrefix = "njt_"
 
+// NodeJoinTokenLength is the encoded length without a file line ending.
+const NodeJoinTokenLength = len(nodeJoinTokenPrefix) + 2*sha256.Size
+
 // GenerateNodeJoinToken returns an opaque bearer credential and its verifier.
 // The verifier is computed from the exact credential text without a line ending.
 func GenerateNodeJoinToken() (string, [sha256.Size]byte) {

@@ -147,12 +147,20 @@ Changing any of those inputs returns state conflict (exit 3). Keep the token
 in a secure store. The built-in administrator can submit deployments for any
 existing project in the installation using the token as a Bearer credential.
 
-Once node enrollment is available, a node joins from **its own side** with a
-single-use token that carries its cluster and location:
+A node joins from **its own side** with a single-use token that carries its
+cluster and location. The server must have a node CA configured to issue the
+client certificate:
 
 ```bash
-chmura-agent join --url https://chmura.company.example --token njt_...
+chmura-agent join --url https://chmura.company.example \
+  --token-file node-join-token --identity-dir ./node-identity
 ```
+
+The token and identity files require no group or other permissions. For a
+private HTTPS CA, pass its PEM certificate with `--ca-cert`. If the response is
+interrupted, retry with the same URL, token file and identity directory. The
+agent saves its private key and request key before sending the join and prints
+the node ID after saving the certificate and assignment.
 
 Self-hosting the control plane on a cluster it manages is a future problem that
 needs its own disaster-recovery story, and is not part of the first versions.
