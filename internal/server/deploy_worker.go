@@ -138,6 +138,9 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 // idempotent, so every pass may repeat them for a running deploy.
 func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s.DeployOwnerRequest) error {
 	if w.AgentNodeID != "" {
+		if err := w.prepareReplacement(ctx, &request); err != nil {
+			return err
+		}
 		selection, err := k3s.AdmitDeploy(ctx, w.Store, request)
 		if err != nil {
 			return err
@@ -152,6 +155,32 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 	}
 	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, w.Store, request)
 	return err
+}
+
+// prepareReplacement selects the slot version that the deploy replaces. The
+// node keeps it running until the new version is ready and then stops it, so
+// it must be assigned as well, even if the server itself started it earlier.
+func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.DeployOwnerRequest) error {
+	project := request.Start.ProjectID
+	head, err := w.Store.CurrentGeneration(ctx, project, request.SlotID)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the version to replace: %w", err)
+	}
+	if head.ID == request.GenerationID {
+		request.ReplacedVersion = head.Version - 1
+		return nil
+	}
+	request.ReplacedVersion = head.Version
+	_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: project,
+		SlotID: head.SlotID, GenerationID: head.ID})
+	// A conflict means that another node already runs it and will stop it.
+	if err != nil && !errors.Is(err, state.ErrConflict) {
+		return fmt.Errorf("assign the version to replace: %w", err)
+	}
+	return nil
 }
 
 func (w DeployWorker) failPreflight(ctx context.Context, item state.DeployWork, cause state.DeployPreflightCause) error {

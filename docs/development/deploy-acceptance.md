@@ -119,14 +119,14 @@ After a lost response, repeat the same start request and key.
 The recorded start is a progress transition. Worker ownership, runtime
 fencing, placement and image resolution are separate contracts.
 
-## Record the first slot generation
+## Record the slot generation
 
 `Store.AdmitDeployGeneration` records the execution input supplied by the
 owner as immutable generation intent. Its transaction verifies the accepted
 deploy revision ID and version, the guarded start receipt, and the current
 running operation version. A fresh admission also requires the latest project
-selection and a slot with no generations. The operation can admit one slot
-generation. Standalone operations and restarts keep their admission paths.
+selection and the slot version that the deploy expects to replace, which is
+zero for an empty slot. The operation can admit one slot generation. Standalone operations and restarts keep their admission paths.
 
 An exact retry reads the current slot head with `created=false`, including
 after the operation finishes or a newer deploy advances the selection. The
@@ -254,7 +254,16 @@ starts each deployment, records its generation, and
 [assigns it to the node](cluster-state.md#assigned-work). It does not run the
 work itself, so a deployment waits until the agent is connected with
 `--kubeconfig`. The node must be enrolled in the project's cluster, and the
-server needs `--agent-listen`. `node` stays the name of the Kubernetes node.
+server needs `--agent-listen`.
+
+A later deployment of the project updates the running application. The node
+runs both versions until the new one is ready, and then
+[stops the earlier one](cluster-state.md#retirement-of-replaced-generations). A
+failed update leaves the earlier version running. This also works when the
+server itself ran the earlier version. Without `agent-node-id`, the worker runs
+only the first deployment of an application. A later one does not finish.
+
+`node` stays the name of the Kubernetes node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or
 remove the field while a deployment is running.
 

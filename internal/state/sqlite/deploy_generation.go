@@ -44,22 +44,23 @@ func currentDeployGeneration(ctx context.Context, db interface {
 	if err != nil {
 		return state.Generation{}, fmt.Errorf("read current deploy generation: %w", err)
 	}
-	if status != state.OperationRunning || generation.Version != 1 || !currentRevision || !currentGeneration {
+	if status != state.OperationRunning || !currentRevision || !currentGeneration {
 		return state.Generation{}, state.ErrConflict
 	}
 	return generation, nil
 }
 
-// AdmitDeployGeneration binds the first slot generation to a current started
-// deploy. Exact retries read the slot head with created=false. Admission
+// AdmitDeployGeneration binds the slot's next generation to a current started
+// deploy. ExpectedVersion names the generation it replaces, or zero for an empty
+// slot. Exact retries read the slot head with created=false. Admission
 // records desired state and does not fence runtime I/O.
 func (s *Store) AdmitDeployGeneration(ctx context.Context, request state.DeployGenerationRequest) (state.Generation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Generation{}, false, err
 	}
 	if strings.TrimSpace(request.SpaceID) == "" || strings.TrimSpace(request.RevisionID) == "" ||
-		request.RevisionVersion < 1 || request.OperationVersion < 2 || request.Generation.ExpectedVersion != 0 {
-		return state.Generation{}, false, errors.New("deploy generation admission requires a space, revision, running version and an empty slot base")
+		request.RevisionVersion < 1 || request.OperationVersion < 2 {
+		return state.Generation{}, false, errors.New("deploy generation admission requires a space, revision and running version")
 	}
 	generation, created, err := s.admitGeneration(ctx, request.Generation, "", &request)
 	if err != nil && ctx.Err() != nil {

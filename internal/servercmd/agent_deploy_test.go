@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,4 +108,74 @@ func TestServeRejectsAnUnusableAgentNode(t *testing.T) {
 	if code := Execute(ctx, withoutChannel, io.Discard, &diagnostics); code != 2 || !strings.Contains(diagnostics.String(), "--agent-listen") {
 		t.Fatalf("agent node without an agent channel exited %d, want 2: %s", code, diagnostics.String())
 	}
+}
+
+func TestDeployUpdatesARunningApplication(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	serverConfig, target := writeAgentDeployConfig(t, fixture, runtime, "")
+	content, err := os.ReadFile(serverConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentConfig := writeTestFile(t, "agent.json", strings.Replace(string(content), `"agent-node-id":""`, fmt.Sprintf(`"agent-node-id":%q`, fixture.nodeID), 1))
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+	deploy := func(endpoint, version string, want int) {
+		t.Helper()
+		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+			image(version), port))
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var out, diagnostics bytes.Buffer
+		if code := cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, &out, &diagnostics); code != want {
+			t.Fatalf("deploy of version %s exited %d, want %d: %s", version, code, want, diagnostics.String())
+		}
+	}
+	// expect waits until exactly these versions have an instance.
+	expect := func(versions ...string) {
+		t.Helper()
+		var wanted []string
+		for _, version := range versions {
+			wanted = append(wanted, image(version))
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			got := runtime.images()
+			if slices.Equal(got, wanted) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("instances run %v, want %v", got, wanted)
+			}
+		}
+	}
+
+	// The first version was deployed before the project had an agent.
+	endpoint, _, stop, done := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", serverConfig))
+	deploy(endpoint, "a", cli.ExitOK)
+	expect("a")
+	stop()
+	awaitExit(t, done, 130, 5*time.Second, "server without an agent node")
+
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", agentConfig))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	var sawBoth atomic.Bool
+	runtime.onCreate = func() { sawBoth.Store(runtime.count() == 2) }
+	deploy(endpoint, "b", cli.ExitOK)
+	expect("b")
+	if !sawBoth.Load() {
+		t.Fatal("the first version stopped before the second started")
+	}
+
+	// A failed update leaves the serving version alone, and the failed one readable.
+	runtime.exits.Store(true)
+	deploy(endpoint, "c", cli.ExitError)
+	time.Sleep(1500 * time.Millisecond)
+	expect("b", "c")
+	runtime.exits.Store(false)
+	deploy(endpoint, "d", cli.ExitOK)
+	expect("d")
 }
