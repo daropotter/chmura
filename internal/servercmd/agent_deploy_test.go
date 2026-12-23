@@ -383,7 +383,26 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 			}
 		}
 	}
+	// earlier waits until the status shows these facts about the earlier version,
+	// or without facts, no earlier version.
+	earlier := func(moment string, facts ...string) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var out, diagnostics bytes.Buffer
+			if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &out, &diagnostics); code != cli.ExitOK {
+				t.Fatalf("%s: status exited %d: %s", moment, code, diagnostics.String())
+			}
+			_, section, listed := strings.Cut(out.String(), "Earlier version")
+			if listed == (len(facts) > 0) && !slices.ContainsFunc(facts, func(fact string) bool { return !strings.Contains(section, fact) }) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: want earlier version %q in status: %s", moment, facts, out.String())
+			}
+		}
+	}
 	awaitExit(t, deploy(image("a"), port), cli.ExitOK, 10*time.Second, "first deploy")
+	earlier("only one version")
 
 	// An update starts and does not become ready. The version that serves fails
 	// in the meantime and must come back.
@@ -392,6 +411,7 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	runtime.crash(image("a"))
 	expect("serving version failed", "b")
 	expect("serving version restarted during the update", "a", "b")
+	earlier("restart during the update", "(version 1)", "Restarts: 1", "First readiness recorded: yes")
 
 	// The next deploy cancels the update, but fails before it starts.
 	awaitExit(t, deploy("ghcr.io/acme/web:latest", port), cli.ExitError, 10*time.Second, "deploy without a digest")
@@ -402,6 +422,7 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	runtime.exits.Store(true)
 	runtime.crash(image("a"))
 	expect("serving version failed again")
+	earlier("failure after a failed update", "(version 1)", "runtime-exit")
 	awaitExit(t, deploy(image("c"), port), cli.ExitError, 10*time.Second, "failed update")
 	runtime.exits.Store(false)
 	for deadline := time.Now().Add(25 * time.Second); !slices.Equal(runtime.running(), []string{image("a")}); time.Sleep(50 * time.Millisecond) {
@@ -411,4 +432,5 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	}
 	awaitExit(t, deploy(image("d"), port), cli.ExitOK, 10*time.Second, "good update")
 	expect("good update", "d")
+	earlier("good update")
 }
