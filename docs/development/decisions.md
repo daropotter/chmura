@@ -76,9 +76,8 @@ drop the node's identity. The two audiences can be firewalled separately, and
 the existing HTTPS server is unchanged.
 
 **Consequences.** An installation exposes two addresses, and an agent needs
-the agent address in addition to the join URL. The agent's connect command
-will take it explicitly at first. Advertising it from the server is a later
-decision. Networks that
+the agent address in addition to the join URL. `chmura-agent connect` takes it
+explicitly as `--address`. Advertising it from the server is a later decision. Networks that
 allow only outbound 443 need the agent port published on 443 under another
 name or address. Selecting the policy by server name on one shared port was
 considered and left out: it needs a second DNS name and still rules out TLS

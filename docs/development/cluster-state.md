@@ -206,3 +206,17 @@ presents the certificate from `--tls-cert`. `serve` announces the bound address
 after the HTTPS endpoint. Cancellation stops both listeners: in-flight agent
 calls get five seconds to finish before their connections are closed. If either
 listener stops on its own, the other stops too.
+
+### Agent connection
+
+`chmura-agent connect --address <host:port> --identity-dir <dir>` loads the key
+and enrollment receipt that `join` saved, and needs no join token. It checks
+that the saved certificate is current and matches the saved key, verifies the
+server against system roots plus `--ca-cert`, and presents the certificate on
+the agent channel. It then completes the handshake and compares the returned
+node ID, cluster, and location with the receipt. A difference is an error.
+
+The command creates nothing. An identity directory without an enrollment is a
+configuration error (exit 2). For now `connect` reports the assignment and
+exits after one handshake, bounded by 30 seconds. The long-lived session and
+reconnection build on it.

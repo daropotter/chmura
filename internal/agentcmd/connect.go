@@ -1,0 +1,117 @@
+package agentcmd
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/daropotter/chmura/internal/api"
+	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/apiclient"
+	"github.com/daropotter/chmura/internal/version"
+)
+
+const handshakeTimeout = 30 * time.Second
+
+func newConnectCmd() *cobra.Command {
+	var address, caPath, directory string
+	cmd := &cobra.Command{
+		Use: "connect", Short: "Connect this enrolled node to its installation",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.NoArgs(cmd, args); err != nil {
+				return &usageError{err}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			if address == "" || directory == "" {
+				return &usageError{errors.New("connect requires --address and --identity-dir")}
+			}
+			var roots *x509.CertPool
+			if caPath != "" {
+				var err error
+				if roots, err = apiclient.RootsWithCA(caPath); err != nil {
+					return &usageError{err}
+				}
+			}
+			certificate, receipt, err := loadNodeIdentity(directory)
+			if err != nil {
+				return err
+			}
+			connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+				RootCAs: roots, Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13,
+			})))
+			if err != nil {
+				return &usageError{fmt.Errorf("invalid agent channel address: %w", err)}
+			}
+			defer connection.Close()
+			ctx, cancel := context.WithTimeout(cmd.Context(), handshakeTimeout)
+			defer cancel()
+			assignment, err := agentv1.NewAgentServiceClient(connection).Handshake(ctx, &agentv1.HandshakeRequest{AgentVersion: version.Version})
+			if err != nil {
+				if cmd.Context().Err() != nil {
+					return cmd.Context().Err()
+				}
+				return fmt.Errorf("agent handshake: %w", err)
+			}
+			if assignment.GetNodeId() != receipt.ID || assignment.GetClusterId() != receipt.ClusterID || assignment.GetLocation() != receipt.Location {
+				return errors.New("installation returned an assignment that differs from this node's enrollment")
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Connected node %s (cluster %s, location %s)\n", receipt.ID, receipt.ClusterID, receipt.Location)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&address, "address", "", "Agent channel address of the installation (host:port)")
+	cmd.Flags().StringVar(&caPath, "ca-cert", "", "PEM CA certificates to trust in addition to system roots")
+	cmd.Flags().StringVar(&directory, "identity-dir", "", "Private directory holding this node's key and enrollment receipt")
+	return cmd
+}
+
+// loadNodeIdentity reads the key and certificate that join saved. It creates
+// nothing: a node that has not joined is a configuration error.
+func loadNodeIdentity(directory string) (tls.Certificate, api.NodeJoined, error) {
+	missing := &usageError{errors.New("identity directory holds no enrollment; run chmura-agent join first")}
+	dir, err := os.OpenRoot(filepath.Clean(directory))
+	if errors.Is(err, os.ErrNotExist) {
+		return tls.Certificate{}, api.NodeJoined{}, missing
+	}
+	if err != nil {
+		return tls.Certificate{}, api.NodeJoined{}, fmt.Errorf("open identity directory: %w", err)
+	}
+	defer dir.Close()
+	if info, err := dir.Stat("."); err != nil || info.Mode().Perm()&0o077 != 0 {
+		return tls.Certificate{}, api.NodeJoined{}, &usageError{errors.New("identity directory requires no group or other permissions")}
+	}
+	keyData, keyErr := readPrivateFile(dir, joinKeyName, maxJoinFile)
+	receiptData, receiptErr := readPrivateFile(dir, enrollmentName, maxJoinFile)
+	if errors.Is(keyErr, os.ErrNotExist) || errors.Is(receiptErr, os.ErrNotExist) {
+		return tls.Certificate{}, api.NodeJoined{}, missing
+	}
+	if err := errors.Join(keyErr, receiptErr); err != nil {
+		return tls.Certificate{}, api.NodeJoined{}, fmt.Errorf("read node identity: %w", err)
+	}
+	var attempt joinKey
+	var receipt api.NodeJoined
+	if json.Unmarshal(keyData, &attempt) != nil || len(attempt.Seed) != ed25519.SeedSize || json.Unmarshal(receiptData, &receipt) != nil {
+		return tls.Certificate{}, api.NodeJoined{}, errors.New("invalid saved node identity")
+	}
+	key := ed25519.NewKeyFromSeed(attempt.Seed)
+	if err := validateJoinCertificate(receipt, key.Public().(ed25519.PublicKey)); err != nil {
+		return tls.Certificate{}, api.NodeJoined{}, errors.New("saved node certificate is expired or does not match the saved key")
+	}
+	return tls.Certificate{Certificate: [][]byte{receipt.CertificateDER}, PrivateKey: key}, receipt, nil
+}
