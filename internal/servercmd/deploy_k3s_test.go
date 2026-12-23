@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -273,6 +274,51 @@ func (k *k3sInstallation) awaitStatus(t *testing.T, want ...string) {
 	}
 }
 
+// awaitEarlierVersion waits until the status shows the version of the first
+// deploy as still in place, running, and restarted this many times.
+func (k *k3sInstallation) awaitEarlierVersion(t *testing.T, restarts string) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		status := k.run(t, "status", k.target)
+		_, earlier, _ := strings.Cut(status, "Earlier version still in place")
+		if strings.Contains(earlier, "(version 1)") && strings.Contains(earlier, restarts) &&
+			strings.Contains(earlier, "First readiness recorded: yes") && !strings.Contains(earlier, "Process outcome") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status does not show the first version working after %q: %s", restarts, status)
+		}
+	}
+}
+
+// exit ends the application's process inside the instance.
+func (k *k3sInstallation) exit(t *testing.T, pod corev1.Pod) {
+	t.Helper()
+	if out, err := exec.CommandContext(k.ctx, "kubectl", "--kubeconfig", k.kubeconfig, "--namespace", k.namespace,
+		"exec", pod.Name, "--", "nginx", "-s", "stop").CombinedOutput(); err != nil {
+		t.Fatalf("stop the application: %v: %s", err, out)
+	}
+}
+
+// awaitOtherPod waits for a running instance that is none of the known ones.
+func (k *k3sInstallation) awaitOtherPod(t *testing.T, known ...corev1.Pod) corev1.Pod {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		pods, err := k.client.Pods(k.namespace).List(k.ctx, metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pod := range pods.Items {
+			if pod.Status.Phase == corev1.PodRunning && !slices.ContainsFunc(known, func(other corev1.Pod) bool { return other.UID == pod.UID }) {
+				return pod
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no new instance runs beside %d known ones: %d in total", len(known), len(pods.Items))
+		}
+	}
+}
+
 // TestAgentDeployOnK3s is an opt-in acceptance test of the whole agent path.
 func TestAgentDeployOnK3s(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -324,13 +370,6 @@ func TestAgentRestartOnK3s(t *testing.T) {
 	k3s := newK3sInstallation(t, ctx)
 	_, stopAgent, agentDone := startAgentConnect(t, k3s.connectArgs...)
 	k3s.deploy(t, k3sSmokeManifest)
-	exit := func(pod corev1.Pod) {
-		t.Helper()
-		if out, err := exec.CommandContext(ctx, "kubectl", "--kubeconfig", k3s.kubeconfig, "--namespace", k3s.namespace,
-			"exec", pod.Name, "--", "nginx", "-s", "stop").CombinedOutput(); err != nil {
-			t.Fatalf("stop the application: %v: %s", err, out)
-		}
-	}
 	failedAt := func(pod corev1.Pod) time.Time {
 		t.Helper()
 		for {
@@ -346,7 +385,7 @@ func TestAgentRestartOnK3s(t *testing.T) {
 	}
 
 	first := k3s.onlyPod(t)
-	exit(first)
+	k3s.exit(t, first)
 	k3s.awaitStatus(t, "Restarts: 1", "First readiness recorded: yes")
 	second := k3s.awaitSettled(t)
 	if second.UID == first.UID || second.Spec.Containers[0].Image != first.Spec.Containers[0].Image {
@@ -360,7 +399,7 @@ func TestAgentRestartOnK3s(t *testing.T) {
 	// a row, so the restart waits.
 	stopAgent()
 	awaitExit(t, agentDone, 130, 10*time.Second, "agent")
-	exit(second)
+	k3s.exit(t, second)
 	ended := failedAt(second)
 	startAgentConnect(t, k3s.connectArgs...)
 	k3s.awaitStatus(t, "Restarts: 2", "First readiness recorded: yes")
@@ -389,5 +428,54 @@ func TestAgentRestartOnK3s(t *testing.T) {
 	k3s.awaitStatus(t, "Restarts: 1", "First readiness recorded: yes")
 	if k3s.awaitSettled(t).UID == last.UID {
 		t.Fatal("the deleted instance was not replaced")
+	}
+}
+
+// TestAgentLastWorkingVersionOnK3s is an opt-in acceptance test of the version
+// that serves while later deploys do not become ready. It needs kubectl to end
+// a process.
+func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	k3s := newK3sInstallation(t, ctx)
+	startAgentConnect(t, k3s.connectArgs...)
+	k3s.deploy(t, k3sSmokeManifest)
+	first := k3s.onlyPod(t)
+
+	// Nothing listens on this port, so the update runs but never becomes ready.
+	broken := strings.Replace(k3sSmokeManifest, "number: 80,", "number: 81,", 1)
+	broken = strings.Replace(broken, "    health:\n", "    health:\n      startup-timeout: 25s\n", 1)
+	args := []string{"deploy", k3s.target, "--file", writeTestFile(t, "chmura.yaml", broken), "--endpoint", k3s.endpoint, "--ca-cert", k3s.cert}
+	updated := make(chan int, 1)
+	go func() { updated <- cli.ExecuteContext(ctx, args, &bytes.Buffer{}, &bytes.Buffer{}) }()
+	pending := k3s.awaitOtherPod(t, first)
+
+	// The serving version fails during the update and comes back beside it.
+	k3s.exit(t, first)
+	second := k3s.awaitOtherPod(t, first, pending)
+	k3s.awaitEarlierVersion(t, "Restarts: 1")
+	if current, err := k3s.client.Pods(k3s.namespace).Get(ctx, pending.Name, metav1.GetOptions{}); err != nil || current.UID != pending.UID {
+		t.Fatalf("the restart of the serving version disturbed the update: %v", err)
+	}
+	awaitExit(t, updated, cli.ExitError, time.Minute, "broken update")
+	if k3s.awaitSettled(t).UID != second.UID {
+		t.Fatal("the failed update did not leave the serving version running")
+	}
+
+	// It is still supervised after the update has failed.
+	k3s.exit(t, second)
+	k3s.awaitEarlierVersion(t, "Restarts: 2")
+	third := k3s.awaitSettled(t)
+	if third.UID == second.UID {
+		t.Fatal("the serving version was not restarted after the failed update")
+	}
+
+	// A version that becomes ready replaces it.
+	k3s.deploy(t, k3sSmokeManifest)
+	if last := k3s.awaitSettled(t); last.UID == third.UID {
+		t.Fatal("the good update did not replace the earlier version")
+	}
+	if status := k3s.run(t, "status", k3s.target); strings.Contains(status, "Earlier version") {
+		t.Fatalf("status still shows a replaced version: %s", status)
 	}
 }
