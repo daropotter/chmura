@@ -296,6 +296,12 @@ After a restart the process facts describe the latest process, and `restarts`
 counts the restarts since the deploy. Logs are read from the latest process as
 well.
 
+`earlier-versions` lists the versions of earlier deploys that are
+[still in place](cluster-state.md#retirement-of-replaced-generations): during an
+update, after a failed one, and in a slot that the current deploy no longer
+uses. Each entry has its `slot`, revision, `restarts` and process facts. The
+list is absent when there is none. Logs always belong to the current deploy.
+
 ## Read application logs
 
 `chmura logs <space-id>/<project-id> --endpoint <https-url> --tail 100` reads

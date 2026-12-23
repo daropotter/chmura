@@ -38,9 +38,18 @@ func projectStatusSnapshot(status state.ProjectDeployStatus) api.ProjectStatus {
 	if status.Operation.ID != "" {
 		snapshot.Deployment = &api.DeploymentStatus{RevisionID: status.RevisionID, RevisionVersion: status.RevisionVersion,
 			Operation: operationSnapshot(status.Operation), Restarts: status.Restarts}
-		if process := status.Process; process != nil {
-			snapshot.Deployment.Process = &api.DeployProcessStatus{EverReady: process.EverReady, TerminalCause: string(process.TerminalCause)}
-		}
+		snapshot.Deployment.Process = processStatusSnapshot(status.Process)
+	}
+	for _, earlier := range status.Earlier {
+		snapshot.EarlierVersions = append(snapshot.EarlierVersions, api.EarlierVersionStatus{Slot: earlier.SlotID, RevisionID: earlier.RevisionID,
+			RevisionVersion: earlier.RevisionVersion, Process: processStatusSnapshot(earlier.Process), Restarts: earlier.Restarts})
 	}
 	return snapshot
+}
+
+func processStatusSnapshot(process *state.DeployProcessStatus) *api.DeployProcessStatus {
+	if process == nil {
+		return nil
+	}
+	return &api.DeployProcessStatus{EverReady: process.EverReady, TerminalCause: string(process.TerminalCause)}
 }

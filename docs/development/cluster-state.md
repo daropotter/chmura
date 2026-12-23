@@ -187,8 +187,9 @@ is given up only when a newer version becomes ready.
 
 A new version that missed its startup deadline must stop, and so must one whose
 deploy was canceled before it was ready. One that exited has nothing to stop,
-so its Pod stays for its logs until the next deployment. `chmura status` and
-`chmura logs` describe the newest deploy, also when an earlier version serves.
+so its Pod stays for its logs until the next deployment. `chmura status`
+describes the newest deploy and lists an earlier version that is still in place.
+`chmura logs` reads the newest deploy only.
 
 `Store.ListNodeRetirements` returns a node's other assignments, whose processes
 must stop. Once a generation is on this list it never leaves it for another

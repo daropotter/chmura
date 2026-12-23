@@ -115,7 +115,9 @@ func TestStatusReadsCurrentProjectDeploymentThroughHTTPS(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	readStatus("succeeded", "First readiness recorded: yes", "runtime-exit")
+	if got := readStatus("succeeded", "First readiness recorded: yes", "runtime-exit"); strings.Contains(got, "Earlier version") {
+		t.Fatalf("status listed the current version as an earlier one: %s", got)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -139,8 +141,38 @@ func TestStatusReadsCurrentProjectDeploymentThroughHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readStatus(next.Selection.RevisionID, next.Operation.ID, "pending", "unobserved"); strings.Contains(got, running.ID) || strings.Contains(got, "First readiness recorded: yes") {
-		t.Fatalf("status carried readiness across revisions: %s", got)
+	current, earlier, _ := strings.Cut(readStatus(next.Selection.RevisionID, next.Operation.ID, "pending", "unobserved"), "Earlier version")
+	if strings.Contains(current, running.ID) || strings.Contains(current, "First readiness recorded: yes") {
+		t.Fatalf("status carried readiness across revisions: %s", current)
+	}
+	if !strings.Contains(earlier, accepted.Selection.RevisionID) || !strings.Contains(earlier, "web/0") || !strings.Contains(earlier, "runtime-exit") {
+		t.Fatalf("status omitted the earlier version or its failure: %s", earlier)
+	}
+
+	// A ready version replaces only the one in its own slot.
+	prepared, err = server.PrepareDeploy(ctx, store, next.Operation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, _, err = server.StartPreparedDeploy(ctx, store, prepared, "start-next"); err != nil {
+		t.Fatal(err)
+	}
+	renamed, _, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
+		SpaceID: space.ID, RevisionID: next.Selection.RevisionID, RevisionVersion: next.Selection.Version, OperationVersion: running.Version,
+		Generation: state.GenerationRequest{Scope: project.ID, SlotID: "renamed/0", ID: "second", OperationID: running.ID,
+			IdempotencyKey: "admit-next", Intent: []byte("{}")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RecordDeployProcess(ctx, state.DeployGenerationSelection{SpaceID: space.ID, ProjectID: project.ID, SlotID: renamed.SlotID,
+		GenerationID: renamed.ID, OperationID: running.ID}, state.ProcessObservation{Scope: project.ID, SlotID: renamed.SlotID, GenerationID: renamed.ID,
+		IdempotencyKey: "ready-next", Identity: []byte("next-process"), StartedAt: startedAt, EverReady: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, earlier, _ = strings.Cut(readStatus(next.Selection.RevisionID), "Earlier version")
+	if !strings.Contains(earlier, "web/0") || strings.Contains(earlier, "renamed/0") {
+		t.Fatalf("status lost the version that a renamed application left behind: %s", earlier)
 	}
 	args[1] = "foreign-space/" + project.ID
 	var out, stderr bytes.Buffer

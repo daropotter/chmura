@@ -28,5 +28,10 @@ func (c *Client) ProjectStatus(ctx context.Context, target DeployTarget, token s
 			return api.ProjectStatus{}, errors.New("invalid project deployment status")
 		}
 	}
+	for _, earlier := range response.EarlierVersions {
+		if earlier.Slot == "" || !api.ValidOperationID(earlier.RevisionID) || earlier.RevisionVersion <= 0 {
+			return api.ProjectStatus{}, errors.New("invalid earlier version status")
+		}
+	}
 	return response, nil
 }

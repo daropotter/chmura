@@ -4,6 +4,18 @@ package api
 type ProjectStatus struct {
 	ProjectID  string            `json:"project-id"`
 	Deployment *DeploymentStatus `json:"deployment"`
+	// EarlierVersions lists the versions of earlier deploys that are still in place.
+	EarlierVersions []EarlierVersionStatus `json:"earlier-versions,omitempty"`
+}
+
+// EarlierVersionStatus describes a version that its slot keeps, because no
+// newer version of that slot has become ready.
+type EarlierVersionStatus struct {
+	Slot            string               `json:"slot"`
+	RevisionID      string               `json:"revision-id"`
+	RevisionVersion int64                `json:"revision-version"`
+	Process         *DeployProcessStatus `json:"process"`
+	Restarts        int64                `json:"restarts"`
 }
 
 type DeploymentStatus struct {

@@ -78,30 +78,46 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 		deploy.Operation.Status, deploy.RevisionID, deploy.RevisionVersion, deploy.Operation.OperationID); err != nil {
 		return err
 	}
-	if deploy.Restarts > 0 {
-		if _, err := fmt.Fprintf(out, "Restarts: %d\n", deploy.Restarts); err != nil {
-			return err
-		}
-	}
 	process := deploy.Process
 	if cause := deploy.Operation.FailureCause; cause != "" && (process == nil || process.TerminalCause != cause) {
 		if _, err := fmt.Fprintf(out, "Failure cause: %q\n", cause); err != nil {
 			return err
 		}
 	}
+	if err := printProcessStatus(out, "", deploy.Restarts, process); err != nil {
+		return err
+	}
+	for _, earlier := range status.EarlierVersions {
+		if _, err := fmt.Fprintf(out, "Earlier version still in place: %s (version %d), slot %q\n",
+			earlier.RevisionID, earlier.RevisionVersion, earlier.Slot); err != nil {
+			return err
+		}
+		if err := printProcessStatus(out, "  ", earlier.Restarts, earlier.Process); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func printProcessStatus(out io.Writer, indent string, restarts int64, process *api.DeployProcessStatus) error {
+	if restarts > 0 {
+		if _, err := fmt.Fprintf(out, "%sRestarts: %d\n", indent, restarts); err != nil {
+			return err
+		}
+	}
 	if process == nil {
-		_, err := fmt.Fprintln(out, "Process: unobserved")
+		_, err := fmt.Fprintf(out, "%sProcess: unobserved\n", indent)
 		return err
 	}
 	ready := "no"
 	if process.EverReady {
 		ready = "yes"
 	}
-	if _, err := fmt.Fprintf(out, "Process start: recorded\nFirst readiness recorded: %s\n", ready); err != nil {
+	if _, err := fmt.Fprintf(out, "%sProcess start: recorded\n%sFirst readiness recorded: %s\n", indent, indent, ready); err != nil {
 		return err
 	}
 	if process.TerminalCause != "" {
-		_, err := fmt.Fprintf(out, "Process outcome: %q\n", process.TerminalCause)
+		_, err := fmt.Fprintf(out, "%sProcess outcome: %q\n", indent, process.TerminalCause)
 		return err
 	}
 	return nil

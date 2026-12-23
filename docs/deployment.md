@@ -137,6 +137,10 @@ before each further restart, from 10 seconds up to 5 minutes. After it has run
 for 10 minutes, the next failure restarts at once again. `chmura status` shows
 the number of restarts since the deploy. A new deploy does not wait.
 
+A version that worked stays in place until a newer one is ready, and it is
+restarted in the meantime as well. `chmura status` lists it below the newest
+deploy, so its failures stay visible after a failed update.
+
 ### Probe defaults and execution
 
 Each explicit probe defaults to a `5s` interval and a `2s` timeout. These defaults
