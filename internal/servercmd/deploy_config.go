@@ -29,6 +29,7 @@ type deployConfig struct {
 	Node        string `json:"node"`
 	CPUMilli    int64  `json:"cpu-milli"`
 	MemoryBytes int64  `json:"memory-bytes"`
+	AgentNodeID string `json:"agent-node-id"`
 }
 
 func readDeployConfig(path string) (deployConfig, error) {
@@ -57,7 +58,7 @@ func readDeployConfig(path string) (deployConfig, error) {
 	return config, nil
 }
 
-func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *sqlite.Store, path string) (server.DeployWorker, error) {
+func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *sqlite.Store, path string, agentChannel bool) (server.DeployWorker, error) {
 	config, err := readDeployConfig(path)
 	if err != nil {
 		return server.DeployWorker{}, err
@@ -70,6 +71,18 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("read deploy space: %w", err)
 	}
+	if config.AgentNodeID != "" {
+		if !agentChannel {
+			return server.DeployWorker{}, &usageError{errors.New("agent-node-id in the deploy config requires --agent-listen")}
+		}
+		node, err := database.GetNode(ctx, config.AgentNodeID)
+		if errors.Is(err, state.ErrNotFound) || err == nil && node.ClusterID != space.ClusterID {
+			return server.DeployWorker{}, &usageError{errors.New("agent-node-id must name an enrolled node of the project's cluster")}
+		}
+		if err != nil {
+			return server.DeployWorker{}, fmt.Errorf("read agent node: %w", err)
+		}
+	}
 	client, err := k3s.ClientFromKubeconfig(config.Kubeconfig)
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("configure deploy runtime: %w", err)
@@ -77,8 +90,9 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 	resolver := k3s.Resolver{Client: client}
 	server.RegisterProjectLogsRoute(mux, database, project, resolver)
 	return server.DeployWorker{
-		Store: projectDeployStore{Store: database, project: project},
-		Slots: &supervision.SlotRunner{},
+		Store:       projectDeployStore{Store: database, project: project},
+		Slots:       &supervision.SlotRunner{},
+		AgentNodeID: config.AgentNodeID,
 		Runtime: func(_ context.Context, clusterID string) (k3s.Supervisor, error) {
 			if clusterID != space.ClusterID {
 				return k3s.Supervisor{}, state.ErrConflict

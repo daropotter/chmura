@@ -22,6 +22,7 @@ type DeployWorkerStore interface {
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
 	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
+	AssignGeneration(context.Context, state.AssignGenerationRequest) (state.NodeAssignment, bool, error)
 }
 
 // DeployWorker dispatches current single-slot deploys. The caller authorizes
@@ -33,6 +34,10 @@ type DeployWorker struct {
 	Slots   *supervision.SlotRunner
 	Runtime func(context.Context, string) (k3s.Supervisor, error)
 	Place   func(context.Context, PreparedDeploy) (k3s.InstanceRequest, error)
+	// AgentNodeID gives every deploy to the agent of this enrolled node. The
+	// worker then only starts, admits and assigns the deploy, and the agent's
+	// reports complete it. Slots and Runtime are unused.
+	AgentNodeID string
 }
 
 // Run repeats dispatch passes at the configured interval. Report receives
@@ -85,7 +90,7 @@ func (w DeployWorker) RunOnce(ctx context.Context) error {
 }
 
 func (w DeployWorker) validate() error {
-	if w.Store == nil || w.Slots == nil || w.Runtime == nil || w.Place == nil {
+	if w.Store == nil || w.Place == nil || w.AgentNodeID == "" && (w.Slots == nil || w.Runtime == nil) {
 		return errors.New("deploy worker requires storage, shared slots, a runtime selector and placement")
 	}
 	return nil
@@ -122,14 +127,30 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		instance.Plan = prepared.Plan
 		request.Instance, request.SlotID, request.GenerationID = instance, prepared.Plan.ApplicationName+"/0", item.Selection.OperationID
 	}
-	supervisor, err := w.Runtime(ctx, item.ClusterID)
+	err := w.execute(ctx, item.ClusterID, request)
+	if item.GenerationID == "" && errors.Is(err, k3s.ErrUnsupportedPlan) {
+		return w.failPreflight(ctx, item, state.DeployUnsupportedPlan)
+	}
+	return err
+}
+
+// execute runs the deploy here, or hands it to the configured agent. Both are
+// idempotent, so every pass may repeat them for a running deploy.
+func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s.DeployOwnerRequest) error {
+	if w.AgentNodeID != "" {
+		selection, err := k3s.AdmitDeploy(ctx, w.Store, request)
+		if err != nil {
+			return err
+		}
+		_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: selection.ProjectID,
+			SlotID: selection.SlotID, GenerationID: selection.GenerationID})
+		return err
+	}
+	supervisor, err := w.Runtime(ctx, clusterID)
 	if err != nil {
 		return err
 	}
 	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, w.Store, request)
-	if item.GenerationID == "" && errors.Is(err, k3s.ErrUnsupportedPlan) {
-		return w.failPreflight(ctx, item, state.DeployUnsupportedPlan)
-	}
 	return err
 }
 

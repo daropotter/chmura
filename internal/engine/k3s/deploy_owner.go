@@ -69,36 +69,77 @@ func (o DeployOwner) Run(ctx context.Context, store DeployOwnerStore, request De
 	return result, nil
 }
 
-func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request DeployOwnerRequest, intent []byte) (state.Operation, error) {
+// admittedDeploy is a started deploy with its first generation. Completed
+// means that an exact retry found an already finished operation.
+type admittedDeploy struct {
+	operation      state.Operation
+	runningVersion int64
+	completed      bool
+	selection      state.DeployGenerationSelection
+}
+
+// deployAdmissionStore holds the durable steps before execution.
+type deployAdmissionStore interface {
+	StartDeploy(context.Context, state.DeployStart) (state.Operation, bool, error)
+	AdmitDeployGeneration(context.Context, state.DeployGenerationRequest) (state.Generation, bool, error)
+}
+
+// AdmitDeploy starts the deploy and admits its first generation without
+// running it. Repeat the same request on retry.
+func AdmitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest) (state.DeployGenerationSelection, error) {
+	intent, err := EncodeDeployGenerationIntent(request.Start.OperationID, request.Instance)
+	if err != nil {
+		return state.DeployGenerationSelection{}, err
+	}
+	admitted, err := admitDeploy(ctx, store, request, intent)
+	return admitted.selection, err
+}
+
+func admitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest, intent []byte) (admittedDeploy, error) {
 	start := request.Start
 	op, _, err := store.StartDeploy(ctx, start)
 	if err != nil {
-		return state.Operation{}, fmt.Errorf("acknowledge deploy start: %w", err)
+		return admittedDeploy{}, fmt.Errorf("acknowledge deploy start: %w", err)
 	}
 	runningVersion := start.OperationVersion + 1
 	completed := (op.Status == state.OperationSucceeded || op.Status == state.OperationFailed) &&
 		op.Version == runningVersion+1 && len(op.Result) > 0
 	running := op.Status == state.OperationRunning && op.Version == runningVersion && len(op.Result) == 0
 	if op.ID != start.OperationID || op.Scope != start.ProjectID || op.Kind != "deploy" || (!running && !completed) {
-		return state.Operation{}, fmt.Errorf("deploy start did not acknowledge running or completed work: %w", state.ErrConflict)
+		return admittedDeploy{}, fmt.Errorf("deploy start did not acknowledge running or completed work: %w", state.ErrConflict)
 	}
 
 	selection := state.DeployGenerationSelection{SpaceID: start.SpaceID, ProjectID: start.ProjectID,
 		SlotID: request.SlotID, GenerationID: request.GenerationID, OperationID: start.OperationID}
-	completion := state.DeployCompletion{Selection: selection, OperationVersion: runningVersion, IdempotencyKey: "deploy-complete-v1"}
 	generation, admitted, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
 		SpaceID: start.SpaceID, RevisionID: start.RevisionID, RevisionVersion: start.RevisionVersion, OperationVersion: runningVersion,
 		Generation: state.GenerationRequest{Scope: selection.ProjectID, SlotID: selection.SlotID, ID: selection.GenerationID,
 			OperationID: selection.OperationID, IdempotencyKey: "deploy-admit-v1/" + selection.OperationID, Intent: intent},
 	})
 	if err != nil {
-		return state.Operation{}, fmt.Errorf("acknowledge deploy generation: %w", err)
+		return admittedDeploy{}, fmt.Errorf("acknowledge deploy generation: %w", err)
 	}
 	if completed {
 		// A replay verifies the immutable admission request but can return a newer slot head.
 		if admitted {
-			return state.Operation{}, fmt.Errorf("completed deploy admitted a new generation: %w", state.ErrConflict)
+			return admittedDeploy{}, fmt.Errorf("completed deploy admitted a new generation: %w", state.ErrConflict)
 		}
+	} else if generation.Scope != selection.ProjectID || generation.SlotID != selection.SlotID ||
+		generation.ID != selection.GenerationID || generation.OperationID != selection.OperationID ||
+		generation.Version != 1 || !bytes.Equal(generation.Intent, intent) {
+		return admittedDeploy{}, fmt.Errorf("deploy admission did not acknowledge the selected generation: %w", state.ErrConflict)
+	}
+	return admittedDeploy{operation: op, runningVersion: runningVersion, completed: completed, selection: selection}, nil
+}
+
+func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request DeployOwnerRequest, intent []byte) (state.Operation, error) {
+	admitted, err := admitDeploy(ctx, store, request, intent)
+	if err != nil {
+		return state.Operation{}, err
+	}
+	op, runningVersion, completed, selection := admitted.operation, admitted.runningVersion, admitted.completed, admitted.selection
+	completion := state.DeployCompletion{Selection: selection, OperationVersion: runningVersion, IdempotencyKey: "deploy-complete-v1"}
+	if completed {
 		if op.Status == state.OperationFailed {
 			failure, err := recoverDeployStartupFailure(ctx, store, selection)
 			if err != nil {
@@ -107,11 +148,6 @@ func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request De
 			completion.Failure = &failure
 		}
 	} else {
-		if generation.Scope != selection.ProjectID || generation.SlotID != selection.SlotID ||
-			generation.ID != selection.GenerationID || generation.OperationID != selection.OperationID ||
-			generation.Version != 1 || !bytes.Equal(generation.Intent, intent) {
-			return state.Operation{}, fmt.Errorf("deploy admission did not acknowledge the selected generation: %w", state.ErrConflict)
-		}
 		created, err := (Creator{Client: o.Supervisor.Resolver.Client}).EnsureAdmittedDeploy(ctx, store, selection)
 		if err != nil {
 			return state.Operation{}, err

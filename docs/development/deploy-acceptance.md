@@ -248,6 +248,16 @@ watching Pods in the existing namespace. The server must be able to reach the
 Pod address for the manifest's HTTP or TCP readiness check. Use a prebuilt
 image declared by digest in `chmura.yaml`.
 
+Add `"agent-node-id": "<node-id>"`, the ID that `chmura-agent join` printed, to
+have that node's agent run the project's deployments. The server then only
+starts each deployment, records its generation, and
+[assigns it to the node](cluster-state.md#assigned-work). It does not run the
+work itself, so a deployment waits until the agent is connected with
+`--kubeconfig`. The node must be enrolled in the project's cluster, and the
+server needs `--agent-listen`. `node` stays the name of the Kubernetes node.
+The server's own `kubeconfig` is then used only to read logs. Do not add or
+remove the field while a deployment is running.
+
 The worker records `failed` before starting an accepted deployment if the
 configured placement requires a digest that the declaration lacks or the
 executor rejects its readiness plan. SQLite checks the current desired
