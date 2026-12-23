@@ -46,7 +46,7 @@ func (s *Store) ListRestartCandidates(ctx context.Context, nodeID string) ([]sta
 }
 
 func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]state.ProcessFailure, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, g.key_hash GLOB '`+restartKeyPrefix+`*' FROM generations g
+	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, t.recorded_at, g.key_hash GLOB '`+restartKeyPrefix+`*' FROM generations g
 		JOIN generation_processes p ON p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id
 		JOIN process_terminals t ON t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
 		WHERE g.scope = ? AND g.slot_id = ? AND g.version <= ? ORDER BY g.version DESC LIMIT ?`,
@@ -57,9 +57,9 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 	defer rows.Close()
 	var failures []state.ProcessFailure
 	for rows.Next() {
-		var started, failed string
+		var started, failed, recorded string
 		var restart bool
-		if err := rows.Scan(&started, &failed, &restart); err != nil {
+		if err := rows.Scan(&started, &failed, &recorded, &restart); err != nil {
 			return nil, fmt.Errorf("read process failure: %w", err)
 		}
 		var failure state.ProcessFailure
@@ -68,6 +68,9 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 		}
 		if failure.FailedAt, err = time.Parse(time.RFC3339Nano, failed); err != nil {
 			return nil, fmt.Errorf("read process failure time: %w", err)
+		}
+		if failure.RecordedAt, err = time.Parse(time.RFC3339Nano, recorded); err != nil {
+			return nil, fmt.Errorf("read process failure receipt time: %w", err)
 		}
 		failures = append(failures, failure)
 		if !restart {

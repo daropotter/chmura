@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/daropotter/chmura/internal/cli"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/state"
@@ -293,5 +296,50 @@ func TestFailedApplicationRestartsInItsSlot(t *testing.T) {
 	run("deploy", target, "--file", fixed)
 	if status := run("status", target); strings.Contains(status, "Restarts:") {
 		t.Fatalf("a new deploy inherited restarts: %s", status)
+	}
+}
+
+func TestRestartDelayDoesNotTrustTheNode(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		prepare func(*nodeRuntime)
+		creates int32 // instances a few seconds after the first failure
+	}{
+		{"node clock ahead", func(runtime *nodeRuntime) { runtime.clockAhead = time.Hour }, 2},
+		// Kubernetes reports the Unix epoch as the start of a container that
+		// could not be started. That is not a long and stable run.
+		{"container never started", func(runtime *nodeRuntime) {
+			runtime.shape = func(pod *corev1.Pod) {
+				pod.Status.Phase = corev1.PodFailed
+				pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ContainerID: pod.Status.ContainerStatuses[0].ContainerID, ExitCode: 128, Reason: "StartError",
+					StartedAt: metav1.NewTime(time.Unix(0, 0)), FinishedAt: metav1.Now()}}
+			}
+		}, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			fixture.stopServer()
+			awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+			config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+			endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+			startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+			app := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(app.Close)
+			manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+				strings.Repeat("a", 64), app.Listener.Addr().(*net.TCPAddr).Port))
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var diagnostics bytes.Buffer
+			if code := cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, io.Discard, &diagnostics); code != cli.ExitOK {
+				t.Fatalf("deploy exited %d: %s", code, diagnostics.String())
+			}
+			test.prepare(runtime)
+			runtime.crash()
+			time.Sleep(8 * time.Second)
+			if creates := runtime.creates.Load(); creates != test.creates {
+				t.Fatalf("one node failure led to %d instances, want %d", creates, test.creates)
+			}
+		})
 	}
 }

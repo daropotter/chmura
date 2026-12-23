@@ -37,7 +37,12 @@ func reportedExit(pod *corev1.Pod, status corev1.ContainerStatus, ref Instance) 
 	if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded {
 		return nil
 	}
-	if terminated.ContainerID != ref.ContainerID || terminated.StartedAt.IsZero() || terminated.FinishedAt.IsZero() || terminated.FinishedAt.Before(&terminated.StartedAt) {
+	started := terminated.StartedAt
+	if started.Unix() == 0 {
+		// Kubernetes reports the Unix epoch when the container never started.
+		started = terminated.FinishedAt
+	}
+	if terminated.ContainerID != ref.ContainerID || started.IsZero() || terminated.FinishedAt.IsZero() || terminated.FinishedAt.Before(&started) {
 		return nil
 	}
 	// Kubelet synthesizes this termination when the runtime status is unknown.
@@ -46,5 +51,5 @@ func reportedExit(pod *corev1.Pod, status corev1.ContainerStatus, ref Instance) 
 	}
 	return &InstanceExitError{Instance: ref, ResourceVersion: pod.ResourceVersion,
 		ExitCode: terminated.ExitCode, Reason: terminated.Reason,
-		StartedAt: terminated.StartedAt.Time, FinishedAt: terminated.FinishedAt.Time}
+		StartedAt: started.Time, FinishedAt: terminated.FinishedAt.Time}
 }

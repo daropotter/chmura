@@ -25,10 +25,12 @@ type Restart struct {
 	Operation  Operation
 }
 
-// ProcessFailure is one run of a process that ended in a failure.
+// ProcessFailure is one run of a process that ended in a failure. StartedAt and
+// FailedAt come from the node's clock, RecordedAt from the control plane's.
 type ProcessFailure struct {
-	StartedAt time.Time
-	FailedAt  time.Time
+	StartedAt  time.Time
+	FailedAt   time.Time
+	RecordedAt time.Time
 }
 
 // RestartCandidate is a node's assignment whose process failed and that no
