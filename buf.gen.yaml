@@ -1,0 +1,9 @@
+version: v2
+# The plugins are the versions pinned by the tool directives in go.mod.
+plugins:
+  - local: [go, tool, protoc-gen-go]
+    out: .
+    opt: module=github.com/daropotter/chmura
+  - local: [go, tool, protoc-gen-go-grpc]
+    out: .
+    opt: module=github.com/daropotter/chmura

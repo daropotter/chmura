@@ -35,6 +35,18 @@ jobs:
           cache: true
       - run: make build
 
+  proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make proto
+      - name: Check that generated code is current
+        run: git add -A && git diff --cached --exit-code
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:

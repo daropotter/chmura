@@ -14,6 +14,7 @@ chmura/
 │
 ├── internal/                 # all private logic (Go's import boundary)
 │   ├── api/                  # JSON contracts shared by clients and the server
+│   │   └── agentv1/          # generated Go for the agent gRPC contract
 │   ├── apiclient/            # HTTPS client of an installation
 │   ├── cli/                  # the chmura commands
 │   ├── server/, servercmd/   # the control-plane API and its command line
@@ -21,7 +22,7 @@ chmura/
 │   ├── engine/k3s/           # the k3s engine adapter
 │   └── …                     # manifest, deployment, probe, supervision, identity
 │
-├── api/                      # contracts (placeholder; arrives with need)
+├── api/                      # contract sources
 │   └── proto/                # gRPC agent ↔ server (mTLS)
 │
 ├── docs/                     # the public specification and these dev guides
@@ -43,8 +44,10 @@ chmura/
 - Packages are layers, not planes. User-plane and admin-plane resources share
   each layer; the plane is a permission checked in `internal/server`. See the
   [engineering decisions](decisions.md).
-- `api/proto/` appears with the first gRPC contract — we don't create an empty
-  one.
+- `api/proto/` holds the gRPC contract sources, one versioned package per
+  directory (`chmura/agent/v1`). `make proto` lints them and regenerates the
+  committed Go code under `internal/api/`. See the
+  [engineering decisions](decisions.md).
 
 ## Why a monorepo
 
