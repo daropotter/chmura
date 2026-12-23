@@ -292,6 +292,10 @@ cause when the deploy operation recorded one. First readiness and any terminal
 cause describe recorded process history. Live traffic readiness has its own
 publication contract.
 
+After a restart the process facts describe the latest process, and `restarts`
+counts the restarts since the deploy. Logs are read from the latest process as
+well.
+
 ## Read application logs
 
 `chmura logs <space-id>/<project-id> --endpoint <https-url> --tail 100` reads

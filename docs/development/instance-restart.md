@@ -1,5 +1,9 @@
 # Instance restart execution
 
+This page describes the engine's restart primitives. Applications that run
+through an agent use the [server's restart
+decision](cluster-state.md#restart-of-a-failed-application) instead.
+
 `k3s.Restarter.Ensure` performs one reconciliation step for an explicitly
 authorized restart. `RestartRequest` supplies the original creation request, its
 complete runtime identity, and the successor's explicit creation request. The

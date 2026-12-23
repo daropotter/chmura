@@ -377,3 +377,24 @@ dependency without adding anything over a standard AEAD.
 
 The driver boundary is wrap and unwrap of a data key. The flag name and the key
 file format are settled with the implementation.
+
+## Restarts are decided by the server, one transaction per failure
+
+The agent reports a failure and the server orders the restart as a new
+generation of the slot. The agent does not restart a process by itself.
+
+**Why.** The state database stays the only source of desired state, and the
+restart uses the assignment, retirement and report paths that updates already
+use. The existing `RestartOwner` runs supervision and restart in one process
+that also owns the database, which an agent does not. Its steps are separate
+transactions, so an interrupted restart could stay open like the deploys that
+used to hang.
+
+**Consequences.**
+
+- A failed application is not restarted while its agent cannot reach the
+  server. It is restarted after the agent reconnects.
+- The delays are fixed. They are not part of `chmura.yaml`.
+- Missing `startup-timeout` is not retried, also after a restart. An
+  application whose dependency is down for longer than that stays stopped until
+  the next deploy.

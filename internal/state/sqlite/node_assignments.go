@@ -97,12 +97,18 @@ const (
 		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
 	generationTimedOut = `EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
 		AND t.cause = 'startup-timeout')`
+	generationIsRestarted = `EXISTS (SELECT 1 FROM generations next WHERE next.scope = g.scope AND next.slot_id = g.slot_id
+		AND next.version = g.version + 1 AND next.key_hash GLOB '` + restartKeyPrefix + `*')`
+	// A restart runs in the same slot, so it waits until the failed instance is gone.
+	generationWaitsForSlot = `(g.key_hash GLOB '` + restartKeyPrefix + `*' AND EXISTS (SELECT 1 FROM generations failed
+		JOIN node_assignments f ON f.scope = failed.scope AND f.slot_id = failed.slot_id AND f.generation_id = failed.id
+		WHERE failed.scope = g.scope AND failed.slot_id = g.slot_id AND failed.version = g.version - 1 AND f.stopped_at IS NULL))`
 	// A slot keeps its newest generation and the newest one that became ready.
-	// Every other generation must stop, and so must one that still runs after
-	// its startup deadline. A newest generation that exited stays until it is
+	// Every other generation must stop, and so must a failed one that is being
+	// restarted and one that still runs after its startup deadline. A newest generation that exited stays until it is
 	// replaced, because its logs explain the failure. This never reverts: a
 	// replaced generation can no longer record readiness.
-	generationMustStop = `(` + generationTimedOut + ` OR (` + generationIsReplaced + ` AND (
+	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + ` OR (` + generationIsReplaced + ` AND (
 		NOT EXISTS (SELECT 1 FROM generation_processes p WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 1)
 		OR EXISTS (SELECT 1 FROM generations later JOIN generation_processes p ON p.scope = later.scope AND p.slot_id = later.slot_id AND p.generation_id = later.id
 			WHERE later.scope = g.scope AND later.slot_id = g.slot_id AND later.version > g.version AND p.ever_ready = 1))))`
@@ -110,10 +116,11 @@ const (
 
 // ListNodeAssignments returns the assignments a node must run, in version
 // order. An assignment leaves the list when its slot admits a newer generation,
-// even before that generation is assigned, or when it failed to start. Its
+// even before that generation is assigned, or when it failed to start. A restart
+// joins the list once the instance it replaces is gone. An unlisted
 // process may still have to run; see ListNodeRetirements.
 func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
-	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationIsReplaced+` AND NOT `+generationFailed)
+	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationIsReplaced+` AND NOT `+generationFailed+` AND NOT `+generationWaitsForSlot)
 }
 
 // ListNodeRetirements returns the assignments whose process a node must stop,

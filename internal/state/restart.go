@@ -1,5 +1,7 @@
 package state
 
+import "time"
+
 // RestartOperationKind identifies an owner-validated automatic restart intent.
 // Its opaque canonical intent must also be the admitted successor's intent.
 const RestartOperationKind = "restart"
@@ -21,4 +23,30 @@ type Restart struct {
 	Previous   Generation
 	Process    Process
 	Operation  Operation
+}
+
+// ProcessFailure is one run of a process that ended in a failure.
+type ProcessFailure struct {
+	StartedAt time.Time
+	FailedAt  time.Time
+}
+
+// RestartCandidate is a node's assignment whose process failed and that no
+// newer generation replaced. Failures lists its latest failed runs in a row,
+// newest first, back to the deploy that started them.
+type RestartCandidate struct {
+	Assignment NodeAssignment
+	Failures   []ProcessFailure
+}
+
+// RestartAssignedRequest replaces the failed generation of a slot on the same
+// node. OperationID is new and also names the successor generation. Intent is
+// the owner-validated creation intent of the successor.
+type RestartAssignedRequest struct {
+	NodeID               string
+	Scope                string
+	SlotID               string
+	PreviousGenerationID string
+	OperationID          string
+	Intent               []byte
 }

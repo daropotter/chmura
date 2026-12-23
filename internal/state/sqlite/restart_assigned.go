@@ -1,0 +1,143 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/daropotter/chmura/internal/state"
+)
+
+// restartKeyPrefix marks the receipts of a restart. Its key is the generation
+// it replaces, so one failure leads to at most one restart.
+const restartKeyPrefix = "restart:"
+
+// maxListedFailures bounds the history of one candidate.
+const maxListedFailures = 16
+
+// generationNeedsRestart selects a newest generation g whose process exited or
+// became unhealthy. A deploy that never became ready has failed instead, and a
+// missed startup deadline is a failure as well.
+const generationNeedsRestart = `NOT ` + generationIsReplaced + ` AND EXISTS (SELECT 1 FROM process_terminals t
+	JOIN generation_processes p USING (scope, slot_id, generation_id)
+	WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy')
+	AND (p.ever_ready = 1 OR g.key_hash GLOB '` + restartKeyPrefix + `*'))`
+
+// ListRestartCandidates returns the failed assignments of a node that a
+// restart may replace. The caller decides when.
+func (s *Store) ListRestartCandidates(ctx context.Context, nodeID string) ([]state.RestartCandidate, error) {
+	assignments, err := s.listNodeAssignments(ctx, nodeID, generationNeedsRestart)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []state.RestartCandidate
+	for _, assignment := range assignments {
+		failures, err := s.failuresInARow(ctx, assignment.Generation)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, state.RestartCandidate{Assignment: assignment, Failures: failures})
+	}
+	return candidates, nil
+}
+
+func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]state.ProcessFailure, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, g.key_hash GLOB '`+restartKeyPrefix+`*' FROM generations g
+		JOIN generation_processes p ON p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id
+		JOIN process_terminals t ON t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
+		WHERE g.scope = ? AND g.slot_id = ? AND g.version <= ? ORDER BY g.version DESC LIMIT ?`,
+		head.Scope, head.SlotID, head.Version, maxListedFailures)
+	if err != nil {
+		return nil, fmt.Errorf("list process failures: %w", err)
+	}
+	defer rows.Close()
+	var failures []state.ProcessFailure
+	for rows.Next() {
+		var started, failed string
+		var restart bool
+		if err := rows.Scan(&started, &failed, &restart); err != nil {
+			return nil, fmt.Errorf("read process failure: %w", err)
+		}
+		var failure state.ProcessFailure
+		if failure.StartedAt, err = time.Parse(time.RFC3339Nano, started); err != nil {
+			return nil, fmt.Errorf("read process start: %w", err)
+		}
+		if failure.FailedAt, err = time.Parse(time.RFC3339Nano, failed); err != nil {
+			return nil, fmt.Errorf("read process failure time: %w", err)
+		}
+		failures = append(failures, failure)
+		if !restart {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list process failures: %w", err)
+	}
+	return failures, nil
+}
+
+// RestartAssigned replaces a failed generation with a successor on the same
+// node. One transaction records the restart operation, the generation and its
+// assignment, so no unfinished restart can remain. The operation is complete at
+// once: it orders the restart, and the successor's process shows the outcome.
+// A generation that did not fail or that was already replaced conflicts, also
+// after a lost response.
+func (s *Store) RestartAssigned(ctx context.Context, request state.RestartAssignedRequest) (state.NodeAssignment, error) {
+	assignment, err := s.restartAssigned(ctx, request)
+	if err != nil && ctx.Err() != nil {
+		return state.NodeAssignment{}, ctx.Err()
+	}
+	return assignment, err
+}
+
+func (s *Store) restartAssigned(ctx context.Context, request state.RestartAssignedRequest) (state.NodeAssignment, error) {
+	if strings.TrimSpace(request.OperationID) == "" || len(request.Intent) == 0 {
+		return state.NodeAssignment{}, errors.New("a restart requires an operation ID and a creation intent")
+	}
+	result, err := json.Marshal(struct {
+		GenerationID string `json:"generation-id"`
+	}{request.OperationID})
+	if err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("encode restart result: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("begin restart: %w", err)
+	}
+	defer tx.Rollback()
+	previous, err := scanNodeAssignment(tx.QueryRowContext(ctx, nodeAssignmentQuery+`WHERE a.node_id = ? AND a.scope = ? AND a.slot_id = ? AND a.generation_id = ?
+		AND `+generationNeedsRestart, request.NodeID, request.Scope, request.SlotID, request.PreviousGenerationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return state.NodeAssignment{}, state.ErrConflict
+	}
+	if err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("read failed assignment: %w", err)
+	}
+	key := restartKeyPrefix + previous.Generation.ID
+	if _, err := tx.ExecContext(ctx, `INSERT INTO operations (id, scope, key_hash, kind, intent, status, result) VALUES (?, ?, ?, ?, ?, 'succeeded', ?)`,
+		request.OperationID, request.Scope, key, state.RestartOperationKind, request.Intent, result); err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("record restart operation: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO generations (scope, slot_id, id, operation_id, key_hash, version, intent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		request.Scope, request.SlotID, request.OperationID, request.OperationID, key, previous.Generation.Version+1, request.Intent); err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("record restarted generation: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO node_assignments (scope, slot_id, generation_id, node_id, version)
+		SELECT ?, ?, ?, ?, MAX(version) + 1 FROM node_assignments WHERE node_id = ?`,
+		request.Scope, request.SlotID, request.OperationID, request.NodeID, request.NodeID); err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("assign restarted generation: %w", err)
+	}
+	assignment, err := scanNodeAssignment(tx.QueryRowContext(ctx, nodeAssignmentQuery+`WHERE a.scope = ? AND a.slot_id = ? AND a.generation_id = ?`,
+		request.Scope, request.SlotID, request.OperationID))
+	if err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("read restarted assignment: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return state.NodeAssignment{}, fmt.Errorf("commit restart: %w", err)
+	}
+	return assignment, nil
+}

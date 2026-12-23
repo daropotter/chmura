@@ -316,8 +316,33 @@ After first readiness the agent supervises the process. It reports when the
 process exits, with any exit code, and when its `healthy` rule fails. A failure
 while the agent was away is found when it returns. `chmura status` shows the
 cause. Losing contact with the k3s API or a missing instance is not proof of a
-failure, so the agent only retries and says so on standard error. Nothing
-restarts a failed process yet.
+failure, so the agent only retries and says so on standard error.
+
+### Restart of a failed application
+
+The deploy worker restarts a failed process of the `agent-node-id` node in the
+same slot. One transaction records a `restart` operation, a new generation with
+the same image, placement and limits, and its assignment to the same node. The
+operation is complete at once, because it only orders the restart. The process
+of the new generation shows the outcome.
+
+The slot is never shared. The failed generation becomes a retirement, and the
+server sends the new assignment only after the agent reports that the failed
+instance is gone. Its logs are removed with it.
+
+The first failure restarts at once. Each further failure in a row waits longer:
+10 seconds, then twice as long each time, up to 5 minutes. A process that ran
+for at least 10 minutes ends the series. The delay is computed from recorded
+failures, so it survives a server restart, and a new deploy does not wait for
+it.
+
+A restarted process that exits before it is ready is restarted again. These
+failures are not restarted:
+
+- A deploy that never became ready. It has failed.
+- A process that missed its `startup-timeout`, also after a restart.
+- An earlier version that keeps serving after a failed update. It is not
+  supervised, because it is no longer the newest version of its slot.
 
 ### Assignment reports
 

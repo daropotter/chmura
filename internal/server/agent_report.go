@@ -21,6 +21,7 @@ type assignmentReportStore interface {
 	GetNodeAssignment(context.Context, string, int64) (state.NodeAssignment, error)
 	Get(context.Context, string, string) (state.Operation, error)
 	GetProcess(context.Context, string, string, string) (state.Process, error)
+	RecordProcess(context.Context, state.ProcessObservation) (state.Process, bool, error)
 	RecordDeployProcess(context.Context, state.DeployGenerationSelection, state.ProcessObservation) (state.Process, bool, error)
 	CompleteDeploy(context.Context, state.DeployCompletion) (state.Operation, bool, error)
 	RecordProcessTerminal(context.Context, state.ProcessTerminalObservation) (state.Process, bool, error)
@@ -90,6 +91,9 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 	if err != nil {
 		return err
 	}
+	if operation.Kind == state.RestartOperationKind {
+		return applyRestartReport(ctx, store, facts)
+	}
 	if operation.Status != state.OperationRunning {
 		return state.ErrConflict
 	}
@@ -115,6 +119,26 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 	}
 	_, _, err = store.CompleteDeploy(ctx, completion)
 	return err
+}
+
+// applyRestartReport records the process of a restarted generation. No deploy
+// waits for it, so its facts are the whole outcome.
+func applyRestartReport(ctx context.Context, store assignmentReportStore, facts processFacts) error {
+	observation := facts.process
+	observation.IdempotencyKey = "agent-bind-v1"
+	if _, _, err := store.RecordProcess(ctx, observation); err != nil {
+		return err
+	}
+	if facts.everReady {
+		observation.IdempotencyKey, observation.EverReady = "agent-first-readiness-v1", true
+		_, _, err := store.RecordProcess(ctx, observation)
+		return err
+	}
+	if facts.terminal != nil {
+		_, _, err := store.RecordProcessTerminal(ctx, terminalObservation(observation, "agent-startup-terminal-v1", *facts.terminal))
+		return err
+	}
+	return nil
 }
 
 func terminalObservation(process state.ProcessObservation, key string, terminal state.ProcessTerminal) state.ProcessTerminalObservation {

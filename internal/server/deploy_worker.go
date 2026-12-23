@@ -23,6 +23,8 @@ type DeployWorkerStore interface {
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
 	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
 	AssignGeneration(context.Context, state.AssignGenerationRequest) (state.NodeAssignment, bool, error)
+	ListRestartCandidates(context.Context, string) ([]state.RestartCandidate, error)
+	RestartAssigned(context.Context, state.RestartAssignedRequest) (state.NodeAssignment, error)
 }
 
 // DeployWorker dispatches current single-slot deploys. The caller authorizes
@@ -36,7 +38,8 @@ type DeployWorker struct {
 	Place   func(context.Context, PreparedDeploy) (k3s.InstanceRequest, error)
 	// AgentNodeID gives every deploy to the agent of this enrolled node. The
 	// worker then only starts, admits and assigns the deploy, and the agent's
-	// reports complete it. Slots and Runtime are unused.
+	// reports complete it. The worker also restarts that node's failed
+	// applications. Slots and Runtime are unused.
 	AgentNodeID string
 }
 
@@ -64,8 +67,9 @@ func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report fu
 	return ctx.Err()
 }
 
-// RunOnce tries each eligible operation once. A failed operation does not
-// block other projects in the same pass.
+// RunOnce tries each eligible operation once and then restarts the failed
+// applications that are due. A failed operation does not block other projects
+// in the same pass.
 func (w DeployWorker) RunOnce(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -85,6 +89,9 @@ func (w DeployWorker) RunOnce(ctx context.Context) error {
 		if err := w.dispatch(ctx, item); err != nil {
 			failures = append(failures, fmt.Errorf("deploy %s: %w", item.Selection.OperationID, err))
 		}
+	}
+	if w.AgentNodeID != "" {
+		failures = append(failures, w.restartFailed(ctx, time.Now()))
 	}
 	return errors.Join(failures...)
 }
