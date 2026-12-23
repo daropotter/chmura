@@ -174,3 +174,7 @@ is client authentication, and its URI subject alternative name is
 bounded by the CA expiry. An exact retry returns the saved leaf.
 If the CA cannot issue a usable client certificate, the join fails with
 `500` and the enrollment write is rolled back.
+
+An agent that needs a client certificate can set `require-certificate` to
+`true` in the join request. A server without a node CA returns `503` before
+redeeming the token.

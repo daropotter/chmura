@@ -33,10 +33,20 @@ func TestJoinNodeOverHTTPS(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		switch r.Header.Get("Idempotency-Key") {
-		case "join-key":
+		key := r.Header.Get("Idempotency-Key")
+		requireCertificate := key == "certificate" || key == "missing-certificate"
+		if request.RequireCertificate != requireCertificate {
+			t.Error("join request did not preserve the certificate requirement")
+		}
+		switch key {
+		case "join-key", "certificate":
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(receipt)
+		case "missing-certificate":
+			metadata := receipt
+			metadata.CertificateDER = nil
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(metadata)
 		case "invalid-receipt":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"node-id":"node-1","cluster-id":"home","location":"room-a"}`)
@@ -59,6 +69,12 @@ func TestJoinNodeOverHTTPS(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, receipt) {
 			t.Fatal("join did not return the recorded node receipt")
 		}
+	}
+	if got, err := client.JoinNodeWithCertificate(ctx, token, "certificate", csr); err != nil || !reflect.DeepEqual(got, receipt) {
+		t.Fatal("join requiring a certificate did not return the credential")
+	}
+	if _, err := client.JoinNodeWithCertificate(ctx, token, "missing-certificate", csr); err == nil {
+		t.Fatal("join requiring a certificate accepted metadata alone")
 	}
 	if _, err := client.JoinNode(ctx, token, "invalid-receipt", csr); err == nil {
 		t.Fatal("join accepted an incomplete node receipt")
