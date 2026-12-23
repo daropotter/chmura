@@ -13,6 +13,11 @@ import (
 
 const nodeCertificateLifetime = 30 * 24 * time.Hour
 
+// NodeIdentityURI is the subject alternative name of an enrolled node.
+func NodeIdentityURI(nodeID string) *url.URL {
+	return &url.URL{Scheme: "urn", Opaque: "chmura:node:" + nodeID}
+}
+
 // NodeCertificateIssuer signs client certificates with an explicitly configured CA.
 type NodeCertificateIssuer struct {
 	ca    *x509.Certificate
@@ -58,7 +63,7 @@ func (i *NodeCertificateIssuer) Issue(nodeID string, key crypto.PublicKey) ([]by
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs:                  []*url.URL{{Scheme: "urn", Opaque: "chmura:node:" + nodeID}},
+		URIs:                  []*url.URL{NodeIdentityURI(nodeID)},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, leaf, i.ca, key, i.key)
 	if err != nil {

@@ -3,14 +3,16 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
 
-	"github.com/daropotter/chmura/internal/version"
+	"github.com/daropotter/chmura/internal/agentcmd"
 )
 
 func main() {
-	if handled, code := version.Run(os.Args[1:], os.Stdout); handled {
-		os.Exit(code)
-	}
-	// No other commands yet.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := agentcmd.Execute(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
