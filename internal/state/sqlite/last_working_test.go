@@ -169,6 +169,9 @@ func TestCanceledDeployStopsItsVersion(t *testing.T) {
 	h.must(err)
 	h.expect("canceled update", []string{"one"}, []string{"two"}, nil)
 	h.stopped()
+	if err := h.observe("two", true); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("a stopped version became ready: %v", err)
+	}
 	h.must(h.fail("one", state.ProcessExited))
 	h.expect("earlier version failed afterwards", []string{"one"}, nil, []string{"one"})
 }
@@ -186,8 +189,13 @@ func TestOriginMigrationFollowsEarlierRestarts(t *testing.T) {
 	db, err := sql.Open("sqlite", path)
 	h.must(err)
 	defer db.Close()
-	_, err = db.Exec(`ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 19;`)
+	// Schema 19 retired a pending restart as soon as an update was admitted.
+	_, err = db.Exec(`UPDATE node_assignments SET stopped_at = '2026-12-23T12:00:00Z' WHERE generation_id = 'one-again';
+		ALTER TABLE generations DROP COLUMN origin_version; PRAGMA user_version = 19;`)
 	h.must(err)
 	h.store = openStore(t, path)
 	h.expect("after the upgrade", []string{"one-again", "two"}, nil, nil)
+	h.must(h.observe("one-again", true))
+	h.must(h.observe("two", true))
+	h.expect("update ready", []string{"two"}, []string{"one-again"}, nil)
 }

@@ -106,10 +106,8 @@ func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservat
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read process slot head: %w", err)
 	}
-	if head.ID != request.GenerationID {
-		if err := checkKeptGeneration(ctx, tx, request.Scope, request.SlotID, request.GenerationID); err != nil {
-			return state.Process{}, false, err
-		}
+	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID); err != nil {
+		return state.Process{}, false, err
 	}
 	if !bound {
 		identityHash := sha256.Sum256(request.Identity)
@@ -159,13 +157,13 @@ func (s *Store) GetProcess(ctx context.Context, scope, slot, generation string) 
 	return process, nil
 }
 
-// checkKeptGeneration accepts facts about a generation behind the slot head
-// while its node must still run it.
-func checkKeptGeneration(ctx context.Context, tx *sql.Tx, scope, slot, id string) error {
+// checkKeptGeneration accepts facts about the slot head, or about a generation
+// that a node runs behind it, unless that generation must stop.
+func checkKeptGeneration(ctx context.Context, tx *sql.Tx, head state.Generation, id string) error {
 	var kept bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations g
-		JOIN node_assignments a ON a.scope = g.scope AND a.slot_id = g.slot_id AND a.generation_id = g.id
-		WHERE g.scope = ? AND g.slot_id = ? AND g.id = ? AND NOT `+generationMustStop+`)`, scope, slot, id).Scan(&kept); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations g WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?
+		AND (g.id = ? OR EXISTS (SELECT 1 FROM node_assignments a WHERE a.scope = g.scope AND a.slot_id = g.slot_id AND a.generation_id = g.id))
+		AND NOT `+generationMustStop+`)`, head.Scope, head.SlotID, id, head.ID).Scan(&kept); err != nil {
 		return fmt.Errorf("read kept generation: %w", err)
 	}
 	if !kept {
