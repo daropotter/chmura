@@ -70,7 +70,8 @@ func TestRestartAssignedKeepsTheSlotOnItsNode(t *testing.T) {
 	}
 	run("web-1", true, state.ProcessUnhealthy)
 	list := candidates()
-	if len(list) != 1 || list[0].Assignment.Generation.ID != "web-1" || len(list[0].Failures) != 1 || !list[0].Failures[0].FailedAt.Equal(started.Add(time.Minute)) {
+	if len(list) != 1 || list[0].Assignment.Generation.ID != "web-1" || len(list[0].Failures) != 1 || !list[0].Failures[0].FailedAt.Equal(started.Add(time.Minute)) ||
+		time.Since(list[0].Failures[0].RecordedAt).Abs() > time.Minute {
 		t.Fatalf("failed slot is not a candidate: %+v", list)
 	}
 	if err := restart("web-1", "op-2"); err != nil {

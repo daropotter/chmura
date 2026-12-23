@@ -53,6 +53,13 @@ func TestInstanceLostMigrationPreservesFailures(t *testing.T) {
 	if err != nil || process.Terminal == nil || process.Terminal.Cause != state.ProcessExited || !process.Terminal.OccurredAt.Equal(started.Add(time.Minute)) {
 		t.Fatalf("schema upgrade changed a recorded failure: %+v, %v", process, err)
 	}
+	var recorded string
+	if err := db.QueryRow(`SELECT recorded_at FROM process_terminals`).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, recorded); err != nil || time.Since(at).Abs() > time.Minute {
+		t.Fatalf("an earlier failure does not count from the upgrade: %q, %v", recorded, err)
+	}
 	if err := fail("api", state.InstanceLost); err != nil {
 		t.Fatalf("upgraded store rejects a lost instance: %v", err)
 	}

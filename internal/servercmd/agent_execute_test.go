@@ -40,6 +40,7 @@ type nodeRuntime struct {
 	kubeconfig string
 	creates    atomic.Int32
 	exits      atomic.Bool
+	clockAhead time.Duration // how far the node's clock is ahead when a process ends
 	mu         sync.Mutex
 	pods       map[string]*corev1.Pod
 	onCreate   func()            // runs before a created pod is returned
@@ -90,7 +91,7 @@ func (r *nodeRuntime) crash() {
 		}
 		pod.ResourceVersion, pod.Status.Phase = pod.ResourceVersion+"1", corev1.PodFailed
 		container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: container.ContainerID,
-			StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.Now(), ExitCode: 1, Reason: "Error"}}
+			StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.NewTime(time.Now().Add(r.clockAhead)), ExitCode: 1, Reason: "Error"}}
 		r.pods[name] = pod
 	}
 }

@@ -345,7 +345,9 @@ The first failure restarts at once. Each further failure in a row waits longer:
 10 seconds, then twice as long each time, up to 5 minutes. A process that ran
 for at least 10 minutes ends the series. The delay is computed from recorded
 failures, so it survives a server restart, and a new deploy does not wait for
-it.
+it. It counts from the moment the server recorded the failure, so the clocks of
+the node and the server may differ. A container that could not be started counts
+as a run of no length.
 
 A restarted process that exits or is lost before it is ready is restarted
 again. These

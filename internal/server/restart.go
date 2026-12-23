@@ -29,7 +29,7 @@ func (w DeployWorker) restartFailed(ctx context.Context, now time.Time) error {
 	}
 	var failures []error
 	for _, candidate := range candidates {
-		if len(candidate.Failures) == 0 || now.Before(candidate.Failures[0].FailedAt.Add(restartDelay(candidate.Failures))) {
+		if len(candidate.Failures) == 0 || now.Before(candidate.Failures[0].RecordedAt.Add(restartDelay(candidate.Failures))) {
 			continue
 		}
 		generation, operationID := candidate.Assignment.Generation, "op_"+rand.Text()
@@ -46,8 +46,9 @@ func (w DeployWorker) restartFailed(ctx context.Context, now time.Time) error {
 	return errors.Join(failures...)
 }
 
-// restartDelay is how long after its latest failure an application waits. The
-// first failure restarts at once. Each further one in a row doubles the delay.
+// restartDelay is how long an application waits after its latest failure was
+// recorded. The first failure restarts at once. Each further one in a row
+// doubles the delay. Only the length of a run uses the node's clock.
 func restartDelay(failures []state.ProcessFailure) time.Duration {
 	inARow := 0
 	for _, failure := range failures {

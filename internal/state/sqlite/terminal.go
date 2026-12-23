@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/daropotter/chmura/internal/state"
 )
@@ -99,8 +100,12 @@ func recordProcessTerminalInTx(ctx context.Context, tx *sql.Tx, request state.Pr
 		(terminal.Cause == state.ProcessUnhealthy && !process.EverReady) {
 		return state.Process{}, false, state.ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO process_terminals (scope, slot_id, generation_id, key_hash, cause, occurred_at, evidence) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		request.Scope, request.SlotID, request.GenerationID, keyHash, terminal.Cause, occurred, terminal.Evidence); err != nil {
+	recorded, err := time.Now().UTC().MarshalText()
+	if err != nil {
+		return state.Process{}, false, fmt.Errorf("encode process terminal receipt time: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO process_terminals (scope, slot_id, generation_id, key_hash, cause, occurred_at, evidence, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		request.Scope, request.SlotID, request.GenerationID, keyHash, terminal.Cause, occurred, terminal.Evidence, string(recorded)); err != nil {
 		return state.Process{}, false, fmt.Errorf("retain process terminal and receipt: %w", err)
 	}
 	process, err = scanProcess(tx.QueryRowContext(ctx, selectProcess, request.Scope, request.SlotID, request.GenerationID))
