@@ -308,6 +308,12 @@ image, checks recorded HTTP readiness with `status`, and reads the successful
 request with `logs`. The test requests deletion of its generated namespace on
 completion.
 
+`TestAgentDeployOnK3s` covers the same deployment through a node's agent. It
+also applies the cluster declaration, issues a join token, enrolls a node with
+`chmura-agent join`, and connects it with `--kubeconfig`. It checks that the
+deployment was assigned to that node and that a restarted agent leaves the
+running instance alone.
+
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
 namespaces and to create, read, and watch Pods and read their logs. The node
@@ -316,7 +322,22 @@ must be able to pull the image from Docker Hub.
 ```bash
 CHMURA_TEST_K3S_KUBECONFIG=/path/to/disposable-k3s.yaml \
 CHMURA_TEST_K3S_NODE=node-a \
-  go test ./internal/servercmd -run '^TestDeployOnK3s$' -v -count=1 -timeout=3m
+  go test ./internal/servercmd -run '^Test(Agent)?DeployOnK3s$' -v -count=1 -timeout=5m
 ```
 
-The standard test suite skips this test when both variables are unset.
+Where the host cannot reach Pod addresses, for example with Docker Desktop, run
+the tests inside a disposable k3s container. Set `GOARCH` to the container's
+architecture:
+
+```bash
+docker run -d --privileged --name chmura-k3s --tmpfs /run --tmpfs /var/run \
+  rancher/k3s:v1.34.1-k3s1 server --node-name node-a
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/servercmd.test ./internal/servercmd
+docker cp /tmp/servercmd.test chmura-k3s:/servercmd.test
+docker exec -e CHMURA_TEST_K3S_NODE=node-a \
+  -e CHMURA_TEST_K3S_KUBECONFIG=/etc/rancher/k3s/k3s.yaml chmura-k3s \
+  sh -c 'mkdir -p /tmp && /servercmd.test -test.run "^Test(Agent)?DeployOnK3s$" -test.v'
+docker rm -f -v chmura-k3s
+```
+
+The standard test suite skips these tests when both variables are unset.
