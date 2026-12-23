@@ -8,7 +8,8 @@ import (
 )
 
 // AssignedDeployStore holds one assigned deploy generation away from the state
-// database. Its writes return only after the control plane acknowledged them.
+// database. First readiness and a startup failure return only after the control
+// plane acknowledged them. The first process binding may return earlier.
 type AssignedDeployStore interface {
 	deployReadinessStore
 	RecordStartupFailure(context.Context, state.ProcessTerminalObservation) error

@@ -283,7 +283,8 @@ created before, waits for first readiness, and reports the result as described
 below. Work that fails for another reason is retried every second.
 
 Work does not depend on the connection. While the agent is disconnected it
-keeps checking readiness, and it sends unanswered reports again in the next
+keeps checking readiness, also when the server has not heard about the process
+yet, because the startup deadline counts from the process start. It sends unanswered reports again in the next
 session. After a restart it continues from the process that the server
 recorded: it does not repeat a deploy that already became ready or failed. The
 agent saves no work on disk, so after a restart it needs the server.
