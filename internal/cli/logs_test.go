@@ -61,6 +61,8 @@ func TestLogsReadsTheNamedRevision(t *testing.T) {
 		case "/v1/spaces/sp_test/projects/prj_test/revisions/rev_earlier/logs":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = w.Write([]byte(output))
+		case "/v1/spaces/sp_test/projects/prj_test/revisions/rev_stopped/logs":
+			w.WriteHeader(http.StatusConflict)
 		case "/v1/spaces/sp_test/projects/prj_test/logs":
 			t.Error("the logs of the current deploy were read instead of the named revision")
 			fallthrough
@@ -76,6 +78,7 @@ func TestLogsReadsTheNamedRevision(t *testing.T) {
 	}{
 		{"rev_earlier", ExitOK, output, nil},
 		{"rev_gone", ExitError, "", []string{"rev_gone", "chmura status"}},
+		{"rev_stopped", ExitConflict, "", []string{"rev_stopped", "chmura status"}},
 		{"rev/escaped", ExitUsage, "", []string{"--revision"}},
 	} {
 		var out, stderr bytes.Buffer
@@ -87,6 +90,26 @@ func TestLogsReadsTheNamedRevision(t *testing.T) {
 			if !strings.Contains(stderr.String(), part) {
 				t.Errorf("%s: error does not mention %q: %s", test.revision, part, stderr.String())
 			}
+		}
+	}
+}
+
+// The newest deploy may have no logs while an earlier version still serves.
+func TestLogsPointsToAnEarlierVersion(t *testing.T) {
+	t.Setenv("CHMURA_TOKEN", strings.Repeat("a", 64))
+	for answer, code := range map[int]int{http.StatusNotFound: ExitError, http.StatusConflict: ExitConflict} {
+		fixture, ca := startDeployCLIServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/info" {
+				w.WriteHeader(answer)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(api.Info{ServerVersion: "dev", APIVersions: []string{api.Version}, Profile: "dev", Features: []string{}})
+		}))
+		var out, stderr bytes.Buffer
+		if got := Execute([]string{"logs", "sp_test/prj_test", "--endpoint", fixture.URL, "--ca-cert", ca}, &out, &stderr); got != code ||
+			!strings.Contains(stderr.String(), "chmura status") || !strings.Contains(stderr.String(), "--revision") {
+			t.Errorf("HTTP %d: exit=%d, want %d: %s", answer, got, code, stderr.String())
 		}
 	}
 }

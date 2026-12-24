@@ -326,7 +326,9 @@ deploy's own ID works as well. The CLI then reads
 `GET /v1/spaces/{space}/projects/{project}/revisions/{revision}/logs`, which has
 the same rules and limits. The logs come from the latest process of that version.
 A revision that is no longer in place, or whose restart has no process yet,
-returns `404`. A version that stops during the read returns `409`.
+returns `404`, and so does a server without this route. Both routes return `409`
+if the process has stopped and its instance is gone, or if it changes during the
+read.
 
 The default tail is 100 lines and each response is bounded to 1 MiB. Request
 fewer lines if a snapshot exceeds the limit.

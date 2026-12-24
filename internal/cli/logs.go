@@ -19,11 +19,8 @@ func newLogsCmd() *cobra.Command {
 	cmd := newProjectReadCmd("logs", "Read application logs for the current deployment or a version still in place", func(ctx context.Context, out io.Writer, client *apiclient.Client, target apiclient.DeployTarget, token string) error {
 		logs, err := client.ProjectLogs(ctx, target, token, revision, tail)
 		var status *apiclient.HTTPStatusError
-		if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
-			if revision != "" {
-				return fmt.Errorf("%w: found no logs of revision %s; `chmura status` lists the versions still in place", err, revision)
-			}
-			return fmt.Errorf("%w: found no logs of the current deployment; if `chmura status` lists an earlier version still in place, read its logs with --revision", err)
+		if errors.As(err, &status) && (status.StatusCode == http.StatusNotFound || status.StatusCode == http.StatusConflict) {
+			return fmt.Errorf("%w: %s", err, missingLogsHint(status.StatusCode, revision))
 		}
 		if err != nil {
 			return err
@@ -43,4 +40,20 @@ func newLogsCmd() *cobra.Command {
 	cmd.Flags().Int64Var(&tail, "tail", api.DefaultLogTail, "number of lines to read from the end of the application log")
 	cmd.Flags().StringVar(&revision, "revision", "", "read the version of this revision ID, as status shows it, instead of the current deployment")
 	return cmd
+}
+
+// missingLogsHint says where the user can go on. The server answers 409 when the
+// recorded process has no logs any more or was replaced during the read, and 404
+// when there is no such process or it does not know the request.
+func missingLogsHint(code int, revision string) string {
+	switch {
+	case revision == "" && code == http.StatusConflict:
+		return "the logs of the current deployment are gone or its process just changed; if `chmura status` lists an earlier version still in place, --revision reads its logs"
+	case revision == "":
+		return "found no logs of the current deployment; if `chmura status` lists an earlier version still in place, --revision reads its logs"
+	case code == http.StatusConflict:
+		return fmt.Sprintf("the logs of revision %s are gone or its process just changed; check it with `chmura status`", revision)
+	default:
+		return fmt.Sprintf("found no logs of revision %s; if `chmura status` still lists it, it is restarting or this server does not support reading its logs", revision)
+	}
 }

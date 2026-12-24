@@ -45,7 +45,11 @@ func RegisterProjectLogsRoute(mux *http.ServeMux, store adminProjectLogsStore, p
 		revision := r.PathValue("revision")
 		process, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID, revision)
 		if errors.Is(err, state.ErrNotFound) {
-			writeAPIError(w, http.StatusNotFound, "no version in place has a recorded process")
+			problem := "current deploy has no recorded process"
+			if revision != "" {
+				problem = "revision is not in place or has no recorded process"
+			}
+			writeAPIError(w, http.StatusNotFound, problem)
 			return
 		}
 		if err != nil {
