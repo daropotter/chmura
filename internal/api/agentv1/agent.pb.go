@@ -336,7 +336,7 @@ type SessionRequest_AssignmentReport struct {
 }
 
 type SessionRequest_RetirementReport struct {
-	// States that the process of one retirement no longer exists.
+	// States that the node has done what one retirement asks for.
 	RetirementReport *RetirementReport `protobuf:"bytes,3,opt,name=retirement_report,json=retirementReport,proto3,oneof"`
 }
 
@@ -530,7 +530,8 @@ type DesiredState struct {
 	// Ordered by version.
 	Assignments []*Assignment `protobuf:"bytes,1,rep,name=assignments,proto3" json:"assignments,omitempty"`
 	// Earlier assignments whose process the node must stop, ordered by version.
-	// An entry stays until the node reported that the process is gone.
+	// An entry stays until the node reported it. A version can be listed again,
+	// when an instance that kept its logs is no longer needed.
 	Retirements   []*Assignment `protobuf:"bytes,2,rep,name=retirements,proto3" json:"retirements,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -585,7 +586,9 @@ func (x *DesiredState) GetRetirements() []*Assignment {
 type RetirementReport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The assignment's version in the retirements of the desired state.
-	Version       int64 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	Version int64 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Whether the instance stays with its logs. Otherwise it is gone as well.
+	LogsKept      bool `protobuf:"varint,2,opt,name=logs_kept,json=logsKept,proto3" json:"logs_kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -627,6 +630,13 @@ func (x *RetirementReport) GetVersion() int64 {
 	return 0
 }
 
+func (x *RetirementReport) GetLogsKept() bool {
+	if x != nil {
+		return x.LogsKept
+	}
+	return false
+}
+
 // Assignment is one generation the node must run.
 type Assignment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -645,8 +655,11 @@ type Assignment struct {
 	// What the server already holds for this assignment. Absent until a process
 	// was reported. It lets a restarted agent continue instead of starting over.
 	RecordedProcess *RecordedProcess `protobuf:"bytes,7,opt,name=recorded_process,json=recordedProcess,proto3" json:"recorded_process,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Only in retirements: stop the process, but keep the instance and its logs.
+	// An agent that cannot do that removes the instance.
+	KeepLogs      bool `protobuf:"varint,8,opt,name=keep_logs,json=keepLogs,proto3" json:"keep_logs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Assignment) Reset() {
@@ -726,6 +739,13 @@ func (x *Assignment) GetRecordedProcess() *RecordedProcess {
 		return x.RecordedProcess
 	}
 	return nil
+}
+
+func (x *Assignment) GetKeepLogs() bool {
+	if x != nil {
+		return x.KeepLogs
+	}
+	return false
 }
 
 // RecordedProcess is the process the server bound to an assignment.
@@ -1099,9 +1119,10 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\fHeartbeatAck\"\x8c\x01\n" +
 	"\fDesiredState\x12=\n" +
 	"\vassignments\x18\x01 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vassignments\x12=\n" +
-	"\vretirements\x18\x02 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vretirements\",\n" +
+	"\vretirements\x18\x02 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vretirements\"I\n" +
 	"\x10RetirementReport\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion\"\x8b\x02\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1b\n" +
+	"\tlogs_kept\x18\x02 \x01(\bR\blogsKept\"\xa8\x02\n" +
 	"\n" +
 	"Assignment\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1d\n" +
@@ -1111,7 +1132,8 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\rgeneration_id\x18\x04 \x01(\tR\fgenerationId\x12\x16\n" +
 	"\x06intent\x18\x05 \x01(\fR\x06intent\x12!\n" +
 	"\foperation_id\x18\x06 \x01(\tR\voperationId\x12K\n" +
-	"\x10recorded_process\x18\a \x01(\v2 .chmura.agent.v1.RecordedProcessR\x0frecordedProcess\"\x9f\x01\n" +
+	"\x10recorded_process\x18\a \x01(\v2 .chmura.agent.v1.RecordedProcessR\x0frecordedProcess\x12\x1b\n" +
+	"\tkeep_logs\x18\b \x01(\bR\bkeepLogs\"\x9f\x01\n" +
 	"\x0fRecordedProcess\x12\x1a\n" +
 	"\bidentity\x18\x01 \x01(\fR\bidentity\x129\n" +
 	"\n" +

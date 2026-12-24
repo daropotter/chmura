@@ -79,6 +79,9 @@ var generationOriginIndexSchema string
 //go:embed generation_deploy.sql
 var generationDeploySchema string
 
+//go:embed node_logs_kept.sql
+var nodeLogsKeptSchema string
+
 // Store owns one database handle. Independent handles share database uniqueness
 // constraints; the connection limit is not a distributed ownership mechanism.
 type Store struct{ db *sql.DB }
@@ -228,7 +231,12 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, generationDeploySchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 22:
+		if _, err := tx.ExecContext(ctx, nodeLogsKeptSchema); err != nil {
+			return err
+		}
+	case 23:
 	default:
 		return fmt.Errorf("unsupported state schema version %d", version)
 	}

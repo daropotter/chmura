@@ -35,10 +35,13 @@ type nodeWork struct {
 }
 
 // retirement tracks one version whose process must stop. Its report has no
-// answer: the server drops the version from the desired state instead.
+// answer: the server drops the version from the desired state instead, or asks
+// for the removal of an instance that kept its logs.
 type retirement struct {
-	gone    bool
-	session int // the session that last carried the report
+	keepLogs bool // the instance must stay
+	done     bool
+	logsKept bool // the instance stays; only with done
+	session  int  // the session that last carried the report
 }
 
 type pendingReport struct {
@@ -92,10 +95,13 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 	for _, assignment := range desired.GetRetirements() {
 		version := assignment.GetVersion()
 		retiring[version] = true
-		if w.retired[version] != nil {
-			continue
+		if entry := w.retired[version]; entry != nil {
+			entry.keepLogs = entry.keepLogs && assignment.GetKeepLogs()
+			if !entry.logsKept || entry.keepLogs {
+				continue
+			}
 		}
-		w.retired[version] = &retirement{}
+		w.retired[version] = &retirement{keepLogs: assignment.GetKeepLogs()}
 		if w.supervisor == nil {
 			waiting++
 			continue
@@ -109,7 +115,7 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 		})
 	}
 	for version, entry := range w.retired {
-		if entry.gone && !retiring[version] {
+		if entry.done && !retiring[version] {
 			delete(w.retired, version)
 		}
 	}
@@ -144,23 +150,43 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 	}
 }
 
-// retire deletes the instance of one retired version and reports once it is
-// gone. It repeats until then, so it survives an unreachable k3s API.
+// retire deletes the instance of one retired version, or only stops its process
+// when the logs must stay, and reports once that is done. It repeats until then,
+// so it survives an unreachable k3s API.
 func (w *nodeWork) retire(assignment *agentv1.Assignment) {
 	generation := assignedGeneration(assignment)
 	retirer := k3s.Retirer{Client: w.supervisor.Resolver.Client}
 	// A creation request that was canceled on this side can still take effect,
 	// so one look does not prove that a never observed instance is absent.
-	confirmed := assignment.GetRecordedProcess() != nil
+	confirmed, possible := assignment.GetRecordedProcess() != nil, true
 	var last string
 	for {
-		result, err := retirer.EnsureDeploy(w.ctx, generation)
+		var stopped, absent bool
+		var err error
+		if possible && w.mustKeepLogs(assignment.GetVersion()) {
+			var result k3s.StopResult
+			result, err = retirer.StopDeploy(w.ctx, generation)
+			stopped, absent = result.Stopped, result.Absent
+			if errors.Is(err, k3s.ErrStopRefused) {
+				possible = false
+				fmt.Fprintf(w.diagnostics, "The failed version of %s in project %s is removed with its logs: %v.\n", generation.SlotID, generation.Scope, err)
+				continue
+			}
+		} else {
+			var result k3s.RetirementResult
+			result, err = retirer.EnsureDeploy(w.ctx, generation)
+			absent = result.Absent
+		}
 		if w.ctx.Err() != nil {
 			return
 		}
-		if err == nil && result.Absent {
+		if err == nil && stopped && w.finishRetirement(assignment.GetVersion(), true) {
+			return
+		}
+		if err == nil && absent {
 			if confirmed {
-				break
+				w.finishRetirement(assignment.GetVersion(), false)
+				return
 			}
 			confirmed = true
 		}
@@ -174,25 +200,41 @@ func (w *nodeWork) retire(assignment *agentv1.Assignment) {
 		case <-time.After(workRetryInterval):
 		}
 	}
-	w.mu.Lock()
-	w.retired[assignment.GetVersion()].gone = true
-	w.mu.Unlock()
-	w.signal()
 }
 
-// unsentRetirements returns the stopped versions that the given session has
-// not reported yet.
-func (w *nodeWork) unsentRetirements(session int) []int64 {
+func (w *nodeWork) mustKeepLogs(version int64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var versions []int64
+	return w.retired[version].keepLogs
+}
+
+// finishRetirement lets the next report state the outcome. It refuses to keep an
+// instance that the server gave up in the meantime.
+func (w *nodeWork) finishRetirement(version int64, logsKept bool) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	entry := w.retired[version]
+	if logsKept && !entry.keepLogs {
+		return false
+	}
+	entry.done, entry.logsKept = true, logsKept
+	w.signal()
+	return true
+}
+
+// unsentRetirements returns the reports about stopped versions that the given
+// session has not carried yet.
+func (w *nodeWork) unsentRetirements(session int) []*agentv1.RetirementReport {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var reports []*agentv1.RetirementReport
 	for version, entry := range w.retired {
-		if entry.gone && entry.session != session {
+		if entry.done && entry.session != session {
 			entry.session = session
-			versions = append(versions, version)
+			reports = append(reports, &agentv1.RetirementReport{Version: version, LogsKept: entry.logsKept})
 		}
 	}
-	return versions
+	return reports
 }
 
 // signal tells the current session that a report is waiting.

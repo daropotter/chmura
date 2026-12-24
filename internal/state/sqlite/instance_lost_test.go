@@ -45,7 +45,7 @@ func TestInstanceLostMigrationPreservesFailures(t *testing.T) {
 			PRIMARY KEY (scope, slot_id, generation_id),
 			FOREIGN KEY (scope, slot_id, generation_id) REFERENCES generation_processes(scope, slot_id, generation_id)) STRICT;
 		INSERT INTO old SELECT scope, slot_id, generation_id, key_hash, cause, occurred_at, evidence FROM process_terminals;
-		DROP TABLE process_terminals; ALTER TABLE old RENAME TO process_terminals; DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 17;`); err != nil {
+		DROP TABLE process_terminals; ALTER TABLE old RENAME TO process_terminals; DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; ALTER TABLE node_assignments DROP COLUMN logs_kept_at; PRAGMA user_version = 17;`); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, path)

@@ -288,3 +288,62 @@ func TestAgentRetiresAReplacedVersionOnce(t *testing.T) {
 		t.Fatalf("a stopped process is still being retired: %+v", first.GetRetirements())
 	}
 }
+
+func TestServerGivesUpKeptLogsWithTheNextDeploy(t *testing.T) {
+	ctx := context.Background()
+	fixture := newReportFixture(t)
+	failed := fixture.observed(false)
+	failed.StartupFailure = &agentv1.StartupFailure{Cause: agentv1.StartupFailureCause_STARTUP_FAILURE_CAUSE_TIMEOUT,
+		OccurredAt: timestamppb.New(failed.GetStartedAt().AsTime().Add(time.Second)), Evidence: []byte("{}")}
+	stream := fixture.open(t)
+	if !report(t, stream, failed) {
+		t.Fatal("startup timeout was not recorded")
+	}
+	// await returns once the desired state holds exactly this retirement.
+	await := func(moment string, stream agentStream, retiring, keepLogs bool) {
+		t.Helper()
+		for {
+			response, err := stream.Recv()
+			if err != nil {
+				t.Fatalf("%s: %v", moment, err)
+			}
+			desired := response.GetDesiredState()
+			if desired == nil || (len(desired.GetRetirements()) > 0) != retiring {
+				continue
+			}
+			if !retiring || desired.GetRetirements()[0].GetKeepLogs() == keepLogs {
+				return
+			}
+		}
+	}
+	send := func(stream agentStream, logsKept bool) {
+		t.Helper()
+		if err := stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_RetirementReport{
+			RetirementReport: &agentv1.RetirementReport{Version: fixture.assignment.Version, LogsKept: logsKept}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await("timed out", stream, true, true)
+
+	// The same session learns that the instance is no longer needed, even though
+	// it did not report anything yet.
+	op, _, err := fixture.store.Accept(ctx, state.Submission{Scope: fixture.project.ID, IdempotencyKey: "next", Kind: "restart", Intent: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.store.Update(ctx, state.OperationUpdate{Scope: fixture.project.ID, OperationID: op.ID, IdempotencyKey: "start",
+		ExpectedVersion: op.Version, Status: state.OperationRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.store.AdmitGeneration(ctx, state.GenerationRequest{Scope: fixture.project.ID, SlotID: "web/0", ID: "second",
+		OperationID: op.ID, IdempotencyKey: "second", ExpectedVersion: 1, Intent: []byte("intent")}); err != nil {
+		t.Fatal(err)
+	}
+	await("given up", stream, true, false)
+	send(stream, true)
+	await("report of kept logs came too late", fixture.open(t), true, false)
+	stream = fixture.open(t)
+	await("new session", stream, true, false)
+	send(stream, false)
+	await("removed", stream, false, false)
+}

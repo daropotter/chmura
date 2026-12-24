@@ -31,7 +31,7 @@ type nodeStore interface {
 	GetNode(context.Context, string) (state.Node, error)
 	ListNodeAssignments(context.Context, string) ([]state.NodeAssignment, error)
 	ListNodeRetirements(context.Context, string) ([]state.NodeAssignment, error)
-	RecordNodeRetirement(context.Context, string, int64) error
+	RecordNodeRetirement(context.Context, string, int64, bool) error
 	assignmentReportStore
 }
 
@@ -99,7 +99,7 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			}
 		}
 	}()
-	var delivered [2][]int64
+	var delivered [2][]deliveredAssignment
 	deliver := func(first bool) error {
 		assignments, err := s.nodes.ListNodeAssignments(ctx, node.ID)
 		if err != nil {
@@ -110,8 +110,9 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			return sessionError(ctx, err, "could not read the node's retirements")
 		}
 		// A version names one immutable assignment, so equal versions mean equal
-		// work. The agent already knows the process facts of its own session.
-		current := [2][]int64{assignmentVersions(assignments), assignmentVersions(retirements)}
+		// work, except that a retirement may stop keeping its logs. The agent
+		// already knows the process facts of its own session.
+		current := [2][]deliveredAssignment{deliveredAssignments(assignments), deliveredAssignments(retirements)}
 		if !first && slices.Equal(current[0], delivered[0]) && slices.Equal(current[1], delivered[1]) {
 			return nil
 		}
@@ -161,7 +162,7 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 			if report := next.request.GetRetirementReport(); report != nil {
 				// A report that does not match leaves the desired state as it is,
 				// which tells the agent what still holds.
-				err := s.nodes.RecordNodeRetirement(ctx, node.ID, report.GetVersion())
+				err := s.nodes.RecordNodeRetirement(ctx, node.ID, report.GetVersion(), report.GetLogsKept())
 				if err != nil && !errors.Is(err, state.ErrConflict) && !errors.Is(err, state.ErrNotFound) {
 					return sessionError(ctx, err, "could not record the retirement report")
 				}
@@ -178,12 +179,17 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 	}
 }
 
-func assignmentVersions(assignments []state.NodeAssignment) []int64 {
-	versions := make([]int64, 0, len(assignments))
+type deliveredAssignment struct {
+	version  int64
+	keepLogs bool
+}
+
+func deliveredAssignments(assignments []state.NodeAssignment) []deliveredAssignment {
+	delivered := make([]deliveredAssignment, 0, len(assignments))
 	for _, assignment := range assignments {
-		versions = append(versions, assignment.Version)
+		delivered = append(delivered, deliveredAssignment{assignment.Version, assignment.KeepLogs})
 	}
-	return versions
+	return delivered
 }
 
 // assignmentMessages adds the recorded process to each assignment.
@@ -192,7 +198,7 @@ func (s agentService) assignmentMessages(ctx context.Context, assignments []stat
 	for _, assignment := range assignments {
 		generation := assignment.Generation
 		message := &agentv1.Assignment{Version: assignment.Version, ProjectId: generation.Scope, SlotId: generation.SlotID,
-			GenerationId: generation.ID, OperationId: generation.OperationID, Intent: generation.Intent}
+			GenerationId: generation.ID, OperationId: generation.OperationID, Intent: generation.Intent, KeepLogs: assignment.KeepLogs}
 		process, err := s.nodes.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
 		if err == nil {
 			message.RecordedProcess = &agentv1.RecordedProcess{Identity: process.Identity, StartedAt: timestamppb.New(process.StartedAt),

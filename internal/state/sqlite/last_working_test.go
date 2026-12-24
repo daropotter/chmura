@@ -62,7 +62,7 @@ func (h *slotHistory) stopped() {
 	h.t.Helper()
 	list, err := h.store.ListNodeRetirements(context.Background(), h.node.ID)
 	for _, item := range list {
-		err = errors.Join(err, h.store.RecordNodeRetirement(context.Background(), h.node.ID, item.Version))
+		err = errors.Join(err, h.store.RecordNodeRetirement(context.Background(), h.node.ID, item.Version, false))
 	}
 	h.must(err)
 }
@@ -193,7 +193,7 @@ func TestOriginMigrationFollowsEarlierRestarts(t *testing.T) {
 	defer db.Close()
 	// Schema 19 retired a pending restart as soon as an update was admitted.
 	_, err = db.Exec(`UPDATE node_assignments SET stopped_at = '2026-12-23T12:00:00Z' WHERE generation_id = 'one-again';
-		DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 19;`)
+		DROP INDEX generations_by_origin; DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN origin_version; ALTER TABLE generations DROP COLUMN deploy_version; ALTER TABLE node_assignments DROP COLUMN logs_kept_at; PRAGMA user_version = 19;`)
 	h.must(err)
 	h.store = openStore(t, path)
 	h.expect("after the upgrade", []string{"one-again", "two"}, nil, nil)

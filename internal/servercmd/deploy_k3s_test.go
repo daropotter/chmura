@@ -241,17 +241,26 @@ func (k *k3sInstallation) onlyPod(t *testing.T) corev1.Pod {
 		t.Fatal(err)
 	}
 	if len(pods.Items) != 1 || pods.Items[0].Spec.NodeName != k.node {
-		var found []string
-		for _, pod := range pods.Items {
-			found = append(found, fmt.Sprintf("%s (%s) on %q", pod.Name, pod.Status.Phase, pod.Spec.NodeName))
-		}
-		t.Fatalf("want one instance on %q, found %d: %v", k.node, len(found), found)
+		t.Fatalf("want one instance on %q, found %v", k.node, describePods(pods.Items))
 	}
 	return pods.Items[0]
 }
 
+func describePods(pods []corev1.Pod) (found []string) {
+	for _, pod := range pods {
+		found = append(found, fmt.Sprintf("%s (%s) on %q", pod.Name, pod.Status.Phase, pod.Spec.NodeName))
+	}
+	return found
+}
+
 // awaitSettled waits until the node has stopped every version it must stop.
 func (k *k3sInstallation) awaitSettled(t *testing.T) corev1.Pod {
+	t.Helper()
+	k.awaitRetired(t)
+	return k.onlyPod(t)
+}
+
+func (k *k3sInstallation) awaitRetired(t *testing.T) {
 	t.Helper()
 	for {
 		retirements, err := k.store.ListNodeRetirements(k.ctx, k.nodeID)
@@ -259,10 +268,32 @@ func (k *k3sInstallation) awaitSettled(t *testing.T) corev1.Pod {
 			t.Fatalf("earlier versions were not stopped: %v", err)
 		}
 		if len(retirements) == 0 {
-			return k.onlyPod(t)
+			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// awaitFailedUpdate waits until the update that missed its startup deadline has
+// stopped. Its instance keeps the logs beside the serving one, which it returns.
+func (k *k3sInstallation) awaitFailedUpdate(t *testing.T) corev1.Pod {
+	t.Helper()
+	k.awaitRetired(t)
+	pods, err := k.client.Pods(k.namespace).List(k.ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := func(pod corev1.Pod) bool {
+		return pod.Status.Phase == corev1.PodFailed && len(pod.Status.ContainerStatuses) == 1 && pod.Status.ContainerStatuses[0].State.Terminated != nil
+	}
+	failed := slices.IndexFunc(pods.Items, stopped)
+	if len(pods.Items) != 2 || failed < 0 || pods.Items[1-failed].Status.Phase != corev1.PodRunning {
+		t.Fatalf("want a serving and a stopped instance, found %v", describePods(pods.Items))
+	}
+	if k.requireLogs(t, cli.ExitOK) {
+		t.Fatal("the logs of the failed update show an answered readiness check")
+	}
+	return pods.Items[1-failed]
 }
 
 // awaitStatus waits until the status shows every wanted line.
@@ -380,7 +411,7 @@ func TestAgentDeployOnK3s(t *testing.T) {
 	if code := cli.ExecuteContext(ctx, args, &bytes.Buffer{}, &diagnostics); code != cli.ExitError || !strings.Contains(diagnostics.String(), string(state.ProcessStartupTimeout)) {
 		t.Fatalf("the broken update exited %d: %s", code, diagnostics.String())
 	}
-	if k3s.awaitSettled(t).UID != second {
+	if k3s.awaitFailedUpdate(t).UID != second {
 		t.Fatal("a failed update did not leave the earlier version running")
 	}
 }
@@ -484,11 +515,9 @@ func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
 		t.Fatalf("the restart of the serving version disturbed the update: %v", err)
 	}
 	awaitExit(t, updated, cli.ExitError, time.Minute, "broken update")
-	if k3s.awaitSettled(t).UID != second.UID {
+	if k3s.awaitFailedUpdate(t).UID != second.UID {
 		t.Fatal("the failed update did not leave the serving version running")
 	}
-	// The update missed its startup deadline, so its instance and logs are gone.
-	k3s.requireLogs(t, cli.ExitConflict)
 	if !k3s.requireLogs(t, cli.ExitOK, "--revision", serving) {
 		t.Fatal("the logs of the serving version are not readable after the failed update")
 	}
@@ -496,7 +525,7 @@ func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
 	// It is still supervised after the update has failed.
 	k3s.exit(t, second)
 	k3s.awaitEarlierVersion(t, "Restarts: 2")
-	third := k3s.awaitSettled(t)
+	third := k3s.awaitFailedUpdate(t)
 	if third.UID == second.UID {
 		t.Fatal("the serving version was not restarted after the failed update")
 	}
@@ -543,14 +572,14 @@ func TestAgentRenameOnK3s(t *testing.T) {
 		t.Fatalf("the restart of the old name disturbed the new one: %v", err)
 	}
 	awaitExit(t, updated, cli.ExitError, time.Minute, "broken rename")
-	if k3s.awaitSettled(t).UID != second.UID {
+	if k3s.awaitFailedUpdate(t).UID != second.UID {
 		t.Fatal("the failed rename did not leave the old name running")
 	}
 
 	// It is still supervised after the rename has failed.
 	k3s.exit(t, second)
 	k3s.awaitEarlierVersion(t, "Restarts: 2")
-	previous := k3s.awaitSettled(t)
+	previous := k3s.awaitFailedUpdate(t)
 	if previous.UID == second.UID {
 		t.Fatal("the old name was not restarted after the failed rename")
 	}

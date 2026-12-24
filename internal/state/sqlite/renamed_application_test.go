@@ -147,7 +147,7 @@ func TestUpgradeStopsApplicationsLeftByARename(t *testing.T) {
 	db, err := sql.Open("sqlite", path)
 	h.must(err)
 	defer db.Close()
-	_, err = db.Exec(`DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN deploy_version; PRAGMA user_version = 21;`)
+	_, err = db.Exec(`DROP INDEX generations_by_deploy; ALTER TABLE generations DROP COLUMN deploy_version; ALTER TABLE node_assignments DROP COLUMN logs_kept_at; PRAGMA user_version = 21;`)
 	h.must(err)
 	h.store = openStore(t, path)
 	h.expect("after the upgrade", nil, []string{"one-again", "two"}, nil)

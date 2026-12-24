@@ -636,3 +636,92 @@ func TestAgentTakesOverApplicationsThatTheServerLeftAfterARename(t *testing.T) {
 		t.Fatalf("status still lists the stopped application: %s", out)
 	}
 }
+
+// A version that missed its startup deadline is stopped, but its logs show why.
+func TestLogsStayAfterAStartupTimeout(t *testing.T) {
+	for _, mode := range []string{"kept", "not permitted", "given up while it stops"} {
+		t.Run(mode, func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			runtime.noPatch.Store(mode == "not permitted")
+			runtime.noKubelet.Store(mode == "given up while it stops")
+			fixture.stopServer()
+			awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+			config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+			endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+			agent := executorArgs(agentAddress, fixture, runtime)
+			_, stopAgent, agentDone := startAgentConnect(t, agent...)
+			app, closed := httptest.NewServer(http.NotFoundHandler()), httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(app.Close)
+			port, closedPort := app.Listener.Addr().(*net.TCPAddr).Port, closed.Listener.Addr().(*net.TCPAddr).Port
+			closed.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			run := func(args ...string) (int, string, string) {
+				var out, diagnostics bytes.Buffer
+				code := cli.ExecuteContext(ctx, append(args, "--endpoint", endpoint, "--ca-cert", fixture.serverCert), &out, &diagnostics)
+				return code, out.String(), diagnostics.String()
+			}
+			image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+			deploy := func(version string, port, want int) {
+				t.Helper()
+				manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      startup-timeout: 1s\n      check:\n        tcp: {port: web}\n        interval: 100ms\n", image(version), port))
+				if code, _, diagnostics := run("deploy", target, "--file", manifest); code != want {
+					t.Fatalf("deploy of %s exited %d, want %d: %s", version, code, want, diagnostics)
+				}
+			}
+			// expect waits until these versions run in this many instances.
+			expect := func(moment string, instances int, versions ...string) {
+				t.Helper()
+				var wanted []string
+				for _, version := range versions {
+					wanted = append(wanted, image(version))
+				}
+				for deadline := time.Now().Add(15 * time.Second); runtime.count() != instances || !slices.Equal(runtime.running(), wanted); time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("%s: %v run in %d instances, want %v in %d", moment, runtime.running(), runtime.count(), wanted, instances)
+					}
+				}
+			}
+			logsExplainFailure := func(moment string) {
+				t.Helper()
+				if code, out, diagnostics := run("logs", target); code != cli.ExitOK || !strings.Contains(out, image("b")) {
+					t.Fatalf("%s: logs exited %d with %q: %s", moment, code, out, diagnostics)
+				}
+			}
+
+			deploy("a", port, cli.ExitOK)
+			deploy("b", closedPort, cli.ExitError)
+			if mode == "given up while it stops" {
+				expect("still stopping", 2, "a", "b")
+				deploy("d", port, cli.ExitOK)
+				expect("replaced", 1, "d")
+				return
+			}
+			if mode == "not permitted" {
+				// The process must not run on, so the instance goes with its logs.
+				expect("timed out without the permission", 1, "a")
+				if code, _, _ := run("logs", target); code != cli.ExitConflict {
+					t.Fatalf("logs of a removed instance exited %d", code)
+				}
+				return
+			}
+			expect("timed out", 2, "a")
+			logsExplainFailure("timed out")
+			stopAgent()
+			awaitExit(t, agentDone, 130, 5*time.Second, "agent")
+			_, _, agentDone = startAgentConnect(t, agent...)
+			stillRunning(t, agentDone, 2*time.Second, "restarted agent")
+			expect("agent restarted", 2, "a")
+			logsExplainFailure("agent restarted")
+
+			// The next deploy removes it, also when it fails.
+			deploy("c", closedPort, cli.ExitError)
+			expect("next deploy timed out", 2, "a")
+			if code, out, _ := run("logs", target); code != cli.ExitOK || !strings.Contains(out, image("c")) {
+				t.Fatalf("logs after the next deploy exited %d with %q", code, out)
+			}
+			deploy("d", port, cli.ExitOK)
+			expect("good deploy", 1, "d")
+		})
+	}
+}

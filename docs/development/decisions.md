@@ -399,3 +399,22 @@ used to hang.
 - Missing `startup-timeout` is not retried, also after a restart. An
   application whose dependency is down for longer than that stays stopped until
   the next deploy.
+
+## A version that missed its startup deadline is stopped in place
+
+The process must stop, because its deploy has failed. The agent does that by
+setting the Pod's `activeDeadlineSeconds`, and deletes the Pod only when the
+version is given up.
+
+**Why.** The logs explain why the application did not start, and deleting the Pod
+removes them. Copying them to the state database would store whatever secrets an
+application writes, and would start a log store of our own. A failed version
+already keeps its Pod when its process exits, so both failures now behave alike.
+
+**Consequences.**
+
+- The agent needs permission to patch Pods. Without it the agent deletes the Pod,
+  as before.
+- A stopped Pod reserves no CPU or memory, but its files stay on the node until
+  the next deploy.
+- The logs live on the node. They are lost if the node or the Pod is removed.
