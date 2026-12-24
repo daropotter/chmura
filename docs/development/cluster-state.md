@@ -200,8 +200,8 @@ that both are supervised. Without `agent-node-id` nothing can stop it, so
 
 A new version that missed its startup deadline must stop, and so must one whose
 deploy was canceled before it was ready. The process of one that missed its
-deadline is stopped first, and its Pod stays for its logs until the version is
-given up, usually by the next deployment. One that exited has nothing to stop, so
+deadline is stopped first, and its Pod stays for its logs until the next
+deployment, also when an earlier run of the version was ready. One that exited has nothing to stop, so
 its Pod stays in the same way. `chmura status`
 describes the newest deploy and lists an earlier version that is still in place.
 `chmura logs` reads the newest deploy, or with `--revision` a version that the
@@ -344,7 +344,9 @@ sets the Pod's `activeDeadlineSeconds` to a time that has passed. The kubelet th
 stops the container within its grace period and leaves the Pod with its logs. If
 the k3s API refuses the change, for example because the kubeconfig may not patch
 Pods, the agent says so on standard error and deletes the instance instead. An
-agent of an earlier release deletes it as well.
+agent of an earlier release deletes it as well, but it cannot delete an instance
+that a newer agent has already stopped in this way. After going back to such an
+agent, delete that Pod by hand.
 
 After first readiness the agent supervises the process. It reports when the
 process exits, with any exit code, when its `healthy` rule fails, and when its

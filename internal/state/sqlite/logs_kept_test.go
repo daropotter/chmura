@@ -87,12 +87,11 @@ func TestTimedOutRestartKeepsItsLogs(t *testing.T) {
 	h.report(h.retiring("restart timed out", map[string]bool{"one-again": true})["one-again"], true)
 	h.expect("restart timed out", nil, nil, nil)
 
-	// It is still the last version that worked, so only a ready one replaces it.
+	// The version worked before, but it is not restarted again, so there is
+	// nothing to go back to and no way to its logs after the next deploy.
 	h.deploySlot("web/0", "two")
-	h.must(h.observe("two", false))
-	h.retiring("next deploy starting", nil)
-	h.must(h.observe("two", true))
-	h.retiring("next deploy ready", map[string]bool{"one-again": false})
+	h.retiring("next deploy", map[string]bool{"one-again": false})
+	h.earlier("next deploy")
 }
 
 // An agent of an earlier release removed the instance before the upgrade, or

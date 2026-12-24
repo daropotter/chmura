@@ -381,7 +381,8 @@ replaces the old one, and so does going back to the old name. It uses
 
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
-namespaces and to create, read, and watch Pods and read their logs. The node
+namespaces, to create, read, watch, patch and delete Pods, to read their logs, and
+to run `kubectl exec` in them. The node
 must be able to pull the image from Docker Hub.
 
 ```bash
