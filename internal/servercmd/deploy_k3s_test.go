@@ -283,20 +283,35 @@ func (k *k3sInstallation) awaitStatus(t *testing.T, want ...string) {
 }
 
 // awaitEarlierVersion waits until the status shows the version of the first
-// deploy as still in place, running, and restarted this many times.
-func (k *k3sInstallation) awaitEarlierVersion(t *testing.T, restarts string) {
+// deploy as still in place, running, and restarted this many times. It returns the
+// revision that the status names.
+func (k *k3sInstallation) awaitEarlierVersion(t *testing.T, restarts string) string {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
 		status := k.run(t, "status", k.target)
 		_, earlier, _ := strings.Cut(status, "Earlier version still in place")
 		if strings.Contains(earlier, "(version 1)") && strings.Contains(earlier, restarts) &&
 			strings.Contains(earlier, "First readiness recorded: yes") && !strings.Contains(earlier, "Process outcome") {
-			return
+			revision, _, _ := strings.Cut(strings.TrimPrefix(earlier, ": "), " ")
+			return revision
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("status does not show the first version working after %q: %s", restarts, status)
 		}
 	}
+}
+
+// requireLogs reads logs with these arguments, expects this exit code and reports
+// whether they show an answered readiness check. A version that never became
+// ready answered none.
+func (k *k3sInstallation) requireLogs(t *testing.T, want int, args ...string) bool {
+	t.Helper()
+	args = append([]string{"logs", k.target, "--endpoint", k.endpoint, "--ca-cert", k.cert}, args...)
+	var out, diagnostics bytes.Buffer
+	if code := cli.ExecuteContext(k.ctx, args, &out, &diagnostics); code != want || (out.Len() > 0) != (want == cli.ExitOK) {
+		t.Fatalf("%q exited %d with %d bytes, want %d: %s", args, code, out.Len(), want, diagnostics.String())
+	}
+	return strings.Contains(out.String(), `"GET / HTTP/1.1" 200`)
 }
 
 // exit ends the application's process inside the instance.
@@ -461,13 +476,21 @@ func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
 	// The serving version fails during the update and comes back beside it.
 	k3s.exit(t, first)
 	second := k3s.awaitOtherPod(t, first, pending)
-	k3s.awaitEarlierVersion(t, "Restarts: 1")
+	serving := k3s.awaitEarlierVersion(t, "Restarts: 1")
+	if !k3s.requireLogs(t, cli.ExitOK, "--revision", serving) || k3s.requireLogs(t, cli.ExitOK) {
+		t.Fatal("the logs do not tell the serving version from the one that is not ready")
+	}
 	if current, err := k3s.client.Pods(k3s.namespace).Get(ctx, pending.Name, metav1.GetOptions{}); err != nil || current.UID != pending.UID {
 		t.Fatalf("the restart of the serving version disturbed the update: %v", err)
 	}
 	awaitExit(t, updated, cli.ExitError, time.Minute, "broken update")
 	if k3s.awaitSettled(t).UID != second.UID {
 		t.Fatal("the failed update did not leave the serving version running")
+	}
+	// The update missed its startup deadline, so its instance and logs are gone.
+	k3s.requireLogs(t, cli.ExitConflict)
+	if !k3s.requireLogs(t, cli.ExitOK, "--revision", serving) {
+		t.Fatal("the logs of the serving version are not readable after the failed update")
 	}
 
 	// It is still supervised after the update has failed.
@@ -486,6 +509,7 @@ func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
 	if status := k3s.run(t, "status", k3s.target); strings.Contains(status, "Earlier version") {
 		t.Fatalf("status still shows a replaced version: %s", status)
 	}
+	k3s.requireLogs(t, cli.ExitError, "--revision", serving)
 }
 
 // TestAgentRenameOnK3s is an opt-in acceptance test of an update that names the
@@ -510,7 +534,10 @@ func TestAgentRenameOnK3s(t *testing.T) {
 	// The old name fails meanwhile and comes back beside the new one.
 	k3s.exit(t, first)
 	second := k3s.awaitOtherPod(t, first, pending)
-	k3s.awaitEarlierVersion(t, "Restarts: 1")
+	serving := k3s.awaitEarlierVersion(t, "Restarts: 1")
+	if !k3s.requireLogs(t, cli.ExitOK, "--revision", serving) || k3s.requireLogs(t, cli.ExitOK) {
+		t.Fatal("the logs do not tell the old name from the new one that is not ready")
+	}
 	k3s.awaitStatus(t, `slot "web/0"`)
 	if current, err := k3s.client.Pods(k3s.namespace).Get(ctx, pending.Name, metav1.GetOptions{}); err != nil || current.UID != pending.UID {
 		t.Fatalf("the restart of the old name disturbed the new one: %v", err)

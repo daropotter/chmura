@@ -363,8 +363,9 @@ process, so `kubectl` must be installed and allowed to do that.
 deploy does not become ready. It ends the serving process once during an update
 that never becomes ready and once after that update has failed. It checks that
 the version comes back each time without disturbing the update, that `status`
-shows it as the earlier version still in place, and that a good update then
-replaces it. It uses `kubectl exec` as well.
+shows it as the earlier version still in place, that `logs --revision` reads its
+logs for that long, and that a good update then replaces it. It uses
+`kubectl exec` as well.
 
 `TestAgentRenameOnK3s` covers a manifest that names the application differently.
 The old name serves, and is restarted after a failure, while the new one does
