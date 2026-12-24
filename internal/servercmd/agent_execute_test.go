@@ -193,6 +193,16 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
+		case r.Method == http.MethodGet && path.Base(r.URL.Path) == "log":
+			runtime.mu.Lock()
+			pod := runtime.pods[path.Base(path.Dir(r.URL.Path))].DeepCopy()
+			runtime.mu.Unlock()
+			if pod == nil {
+				fail(w, http.StatusNotFound, metav1.StatusReasonNotFound, nil)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprintf(w, "started %s\n", pod.Spec.Containers[0].Image)
 		case r.Method == http.MethodGet && stored != nil:
 			_ = json.NewEncoder(w).Encode(stored)
 		case r.Method == http.MethodGet || r.Method == http.MethodDelete && stored == nil:

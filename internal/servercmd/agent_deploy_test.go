@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -273,7 +274,7 @@ func TestFailedApplicationRestartsInItsSlot(t *testing.T) {
 	}
 	defer store.Close()
 	space, project, _ := strings.Cut(target, "/")
-	if process, err := store.GetProjectLogProcess(ctx, space, project); err != nil || !process.EverReady || process.Terminal != nil {
+	if process, err := store.GetProjectLogProcess(ctx, space, project, ""); err != nil || !process.EverReady || process.Terminal != nil {
 		t.Fatalf("logs do not follow the restart: %+v, %v", process, err)
 	}
 
@@ -414,6 +415,34 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	expect("serving version restarted during the update", "a", "b")
 	earlier("restart during the update", "(version 1)", "Restarts: 1", "First readiness recorded: yes")
 
+	// Both versions run, and each one has its own logs.
+	logs := func(want int, args ...string) (string, string) {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		args = append([]string{"logs", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, args...)
+		if code := cli.ExecuteContext(ctx, args, &out, &diagnostics); code != want {
+			t.Fatalf("%q exited %d, want %d: %s", args, code, want, diagnostics.String())
+		}
+		return out.String(), diagnostics.String()
+	}
+	var status bytes.Buffer
+	if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &status, io.Discard); code != cli.ExitOK {
+		t.Fatalf("status exited %d", code)
+	}
+	listed := regexp.MustCompile(`(\S+) \(version \d+\)`).FindAllStringSubmatch(status.String(), -1)
+	if len(listed) != 2 {
+		t.Fatalf("status does not show the revisions of both versions: %s", status.String())
+	}
+	current, serving := listed[0][1], listed[1][1]
+	for revision, version := range map[string]string{serving: "a", current: "b"} {
+		if out, _ := logs(cli.ExitOK, "--revision", revision); !strings.Contains(out, image(version)) {
+			t.Fatalf("logs of revision %s are not from version %s: %q", revision, version, out)
+		}
+	}
+	if out, _ := logs(cli.ExitOK); !strings.Contains(out, image("b")) {
+		t.Fatalf("logs without a revision are not from the current deploy: %q", out)
+	}
+
 	// The next deploy cancels the update, but fails before it starts.
 	awaitExit(t, deploy("ghcr.io/acme/web:latest", port), cli.ExitError, 10*time.Second, "deploy without a digest")
 	awaitExit(t, pending, cli.ExitError, 5*time.Second, "superseded update")
@@ -434,6 +463,9 @@ func TestLastWorkingVersionKeepsRunning(t *testing.T) {
 	awaitExit(t, deploy(image("d"), port), cli.ExitOK, 10*time.Second, "good update")
 	expect("good update", "d")
 	earlier("good update")
+	if out, diagnostics := logs(cli.ExitError, "--revision", serving); out != "" || !strings.Contains(diagnostics, "chmura status") {
+		t.Fatalf("logs of a replaced version: %q, %q", out, diagnostics)
+	}
 }
 
 // A manifest that names its application differently is an update of the project:

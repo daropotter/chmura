@@ -290,7 +290,7 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) 
 	target := apiclient.DeployTarget{SpaceID: space.ID, ProjectID: project.ID}
 	expectLogError := func(target apiclient.DeployTarget, code int) {
 		t.Helper()
-		got, err := logs.ProjectLogs(ctx, target, token, 2)
+		got, err := logs.ProjectLogs(ctx, target, token, "", 2)
 		var status *apiclient.HTTPStatusError
 		if !errors.As(err, &status) || status.StatusCode != code || len(got) > 0 {
 			t.Fatalf("want HTTP %d without log bytes: bytes=%d error=%v", code, len(got), err)
@@ -315,7 +315,7 @@ func exerciseConfiguredDeploy(t *testing.T, exitStartup bool, preflight string) 
 			}}
 			pod.Store(exited)
 		}
-		if got, err := logs.ProjectLogs(ctx, target, token, 2); err != nil || !bytes.Equal(got, []byte(logOutput)) {
+		if got, err := logs.ProjectLogs(ctx, target, token, "", 2); err != nil || !bytes.Equal(got, []byte(logOutput)) {
 			t.Fatalf("%s process logs bytes=%q error=%v", step, got, err)
 		}
 	}

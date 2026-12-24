@@ -24,7 +24,7 @@ type DeployTarget struct {
 
 // DeployBase reads the current desired revision to use for a new deploy.
 func (c *Client) DeployBase(ctx context.Context, target DeployTarget, token string) (api.DeployBase, error) {
-	request, err := c.newProjectRequest(ctx, http.MethodGet, target, "deploy-base", token, nil)
+	request, err := c.newProjectRequest(ctx, http.MethodGet, target, token, nil, "deploy-base")
 	if err != nil {
 		return api.DeployBase{}, err
 	}
@@ -57,7 +57,7 @@ func (c *Client) SubmitDeploy(ctx context.Context, target DeployTarget, token, i
 	if len(body) > api.MaxDeployRequestBytes {
 		return api.DeployAccepted{}, ErrDeployRequestTooLarge
 	}
-	request, err := c.newProjectRequest(ctx, http.MethodPost, target, "deployments", token, bytes.NewReader(body))
+	request, err := c.newProjectRequest(ctx, http.MethodPost, target, token, bytes.NewReader(body), "deployments")
 	if err != nil {
 		return api.DeployAccepted{}, err
 	}
@@ -73,11 +73,11 @@ func (c *Client) SubmitDeploy(ctx context.Context, target DeployTarget, token, i
 	return receipt, nil
 }
 
-func (c *Client) newProjectRequest(ctx context.Context, method string, target DeployTarget, resource, token string, body io.Reader) (*http.Request, error) {
+func (c *Client) newProjectRequest(ctx context.Context, method string, target DeployTarget, token string, body io.Reader, resource ...string) (*http.Request, error) {
 	for _, id := range []string{target.SpaceID, target.ProjectID} {
 		if strings.TrimSpace(id) == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
 			return nil, errors.New("valid space and project IDs are required")
 		}
 	}
-	return c.newAuthenticatedRequest(ctx, method, token, body, "spaces", target.SpaceID, "projects", target.ProjectID, resource)
+	return c.newAuthenticatedRequest(ctx, method, token, body, append([]string{"spaces", target.SpaceID, "projects", target.ProjectID}, resource...)...)
 }

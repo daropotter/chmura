@@ -134,4 +134,9 @@ func testReadsAfterManyDeploys(t *testing.T, ready, assigned, names int) {
 		status, err := store.GetProjectDeployStatus(ctx, project.SpaceID, project.ID)
 		return len(status.Earlier), err
 	})
+	// The same revision was deployed every time here, so all of them match.
+	read("logs of an earlier version", 1, func(ctx context.Context) (int, error) {
+		_, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID, accepted.Selection.RevisionID)
+		return 1, err
+	})
 }

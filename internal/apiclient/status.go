@@ -10,7 +10,7 @@ import (
 
 // ProjectStatus reads the recorded deploy status of the selected project.
 func (c *Client) ProjectStatus(ctx context.Context, target DeployTarget, token string) (api.ProjectStatus, error) {
-	request, err := c.newProjectRequest(ctx, http.MethodGet, target, "status", token, nil)
+	request, err := c.newProjectRequest(ctx, http.MethodGet, target, token, nil, "status")
 	if err != nil {
 		return api.ProjectStatus{}, err
 	}
