@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -236,8 +237,15 @@ func (k *k3sInstallation) deploy(t *testing.T, manifest string) string {
 func (k *k3sInstallation) onlyPod(t *testing.T) corev1.Pod {
 	t.Helper()
 	pods, err := k.client.Pods(k.namespace).List(k.ctx, metav1.ListOptions{})
-	if err != nil || len(pods.Items) != 1 || pods.Items[0].Spec.NodeName != k.node {
-		t.Fatalf("want one instance on %s: %+v, %v", k.node, pods, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pods.Items) != 1 || pods.Items[0].Spec.NodeName != k.node {
+		var found []string
+		for _, pod := range pods.Items {
+			found = append(found, fmt.Sprintf("%s (%s) on %q", pod.Name, pod.Status.Phase, pod.Spec.NodeName))
+		}
+		t.Fatalf("want one instance on %q, found %d: %v", k.node, len(found), found)
 	}
 	return pods.Items[0]
 }
@@ -477,5 +485,66 @@ func TestAgentLastWorkingVersionOnK3s(t *testing.T) {
 	}
 	if status := k3s.run(t, "status", k3s.target); strings.Contains(status, "Earlier version") {
 		t.Fatalf("status still shows a replaced version: %s", status)
+	}
+}
+
+// TestAgentRenameOnK3s is an opt-in acceptance test of an update that names the
+// application differently. It needs kubectl to end a process.
+func TestAgentRenameOnK3s(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	k3s := newK3sInstallation(t, ctx)
+	startAgentConnect(t, k3s.connectArgs...)
+	k3s.deploy(t, k3sSmokeManifest)
+	first := k3s.onlyPod(t)
+
+	// Nothing listens on this port, so the new name runs but never becomes ready.
+	renamed := strings.Replace(k3sSmokeManifest, "  web:\n", "  site:\n", 1)
+	broken := strings.Replace(renamed, "number: 80,", "number: 81,", 1)
+	broken = strings.Replace(broken, "    health:\n", "    health:\n      startup-timeout: 25s\n", 1)
+	args := []string{"deploy", k3s.target, "--file", writeTestFile(t, "chmura.yaml", broken), "--endpoint", k3s.endpoint, "--ca-cert", k3s.cert}
+	updated := make(chan int, 1)
+	go func() { updated <- cli.ExecuteContext(ctx, args, &bytes.Buffer{}, &bytes.Buffer{}) }()
+	pending := k3s.awaitOtherPod(t, first)
+
+	// The old name fails meanwhile and comes back beside the new one.
+	k3s.exit(t, first)
+	second := k3s.awaitOtherPod(t, first, pending)
+	k3s.awaitEarlierVersion(t, "Restarts: 1")
+	k3s.awaitStatus(t, `slot "web/0"`)
+	if current, err := k3s.client.Pods(k3s.namespace).Get(ctx, pending.Name, metav1.GetOptions{}); err != nil || current.UID != pending.UID {
+		t.Fatalf("the restart of the old name disturbed the new one: %v", err)
+	}
+	awaitExit(t, updated, cli.ExitError, time.Minute, "broken rename")
+	if k3s.awaitSettled(t).UID != second.UID {
+		t.Fatal("the failed rename did not leave the old name running")
+	}
+
+	// It is still supervised after the rename has failed.
+	k3s.exit(t, second)
+	k3s.awaitEarlierVersion(t, "Restarts: 2")
+	previous := k3s.awaitSettled(t)
+	if previous.UID == second.UID {
+		t.Fatal("the old name was not restarted after the failed rename")
+	}
+
+	// A new name that becomes ready replaces the old one, also on the way back.
+	for _, manifest := range []string{renamed, k3sSmokeManifest} {
+		id := k3s.deploy(t, manifest)
+		current := k3s.awaitSettled(t)
+		if current.UID == previous.UID {
+			t.Fatal("the renamed application did not replace the earlier one")
+		}
+		requireReadySmokeDeploy(t, func(args ...string) string { return k3s.run(t, args...) }, k3s.target, id)
+		if status := k3s.run(t, "status", k3s.target); strings.Contains(status, "Earlier version") {
+			t.Fatalf("status still shows a replaced application: %s", status)
+		}
+		previous = current
+	}
+
+	// The replaced names stay stopped.
+	time.Sleep(3 * time.Second)
+	if k3s.onlyPod(t).UID != previous.UID {
+		t.Fatal("a replaced application came back")
 	}
 }

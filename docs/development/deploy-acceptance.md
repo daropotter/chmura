@@ -355,6 +355,12 @@ the version comes back each time without disturbing the update, that `status`
 shows it as the earlier version still in place, and that a good update then
 replaces it. It uses `kubectl exec` as well.
 
+`TestAgentRenameOnK3s` covers a manifest that names the application differently.
+The old name serves, and is restarted after a failure, while the new one does
+not become ready and after that deploy has failed. A new name that becomes ready
+replaces the old one, and so does going back to the old name. It uses
+`kubectl exec` as well.
+
 Run from an environment that can reach both the k3s API and Pod addresses.
 The kubeconfig's current context needs permission to create and delete
 namespaces and to create, read, and watch Pods and read their logs. The node
@@ -363,7 +369,7 @@ must be able to pull the image from Docker Hub.
 ```bash
 CHMURA_TEST_K3S_KUBECONFIG=/path/to/disposable-k3s.yaml \
 CHMURA_TEST_K3S_NODE=node-a \
-  go test ./internal/servercmd -run '^Test(Agent)?(Deploy|Restart|LastWorkingVersion)OnK3s$' -v -count=1 -timeout=5m
+  go test ./internal/servercmd -run '^Test(Agent)?(Deploy|Restart|LastWorkingVersion|Rename)OnK3s$' -v -count=1 -timeout=8m
 ```
 
 Where the host cannot reach Pod addresses, for example with Docker Desktop, run
@@ -377,7 +383,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/servercmd.test ./intern
 docker cp /tmp/servercmd.test chmura-k3s:/servercmd.test
 docker exec -e CHMURA_TEST_K3S_NODE=node-a \
   -e CHMURA_TEST_K3S_KUBECONFIG=/etc/rancher/k3s/k3s.yaml chmura-k3s \
-  sh -c 'mkdir -p /tmp && /servercmd.test -test.run "^Test(Agent)?(Deploy|Restart|LastWorkingVersion)OnK3s$" -test.v'
+  sh -c 'mkdir -p /tmp && /servercmd.test -test.run "^Test(Agent)?(Deploy|Restart|LastWorkingVersion|Rename)OnK3s$" -test.v'
 docker rm -f -v chmura-k3s
 ```
 
