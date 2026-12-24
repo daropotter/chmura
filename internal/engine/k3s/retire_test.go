@@ -28,6 +28,7 @@ type lifetimeStore struct {
 	creates                 int
 	getStatus, deleteStatus int
 	createStatus            int
+	patches, patchStatus    int
 	interfere               func(*corev1.Pod)
 	beforeDelete            func(*http.Request)
 	watch                   http.HandlerFunc
@@ -126,6 +127,29 @@ func lifetimeClient(t *testing.T, s *lifetimeStore) (*coreclient.CoreV1Client, k
 				apiStatus(w, 404)
 				return
 			}
+			_ = json.NewEncoder(w).Encode(stored)
+		case http.MethodPatch:
+			var patch corev1.Pod
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || stored == nil {
+				t.Errorf("unexpected patch: %v", err)
+				apiStatus(w, 400)
+				return
+			}
+			if s.patchStatus != 0 {
+				apiStatus(w, s.patchStatus)
+				return
+			}
+			if s.interfere != nil {
+				s.interfere(stored)
+				stored.ResourceVersion = "changed"
+				s.interfere = nil
+			}
+			if patch.UID != stored.UID || patch.ResourceVersion != stored.ResourceVersion {
+				apiStatus(w, 409)
+				return
+			}
+			s.patches++
+			stored.Spec.ActiveDeadlineSeconds, stored.ResourceVersion = patch.Spec.ActiveDeadlineSeconds, "stopping"
 			_ = json.NewEncoder(w).Encode(stored)
 		case http.MethodDelete:
 			var options metav1.DeleteOptions

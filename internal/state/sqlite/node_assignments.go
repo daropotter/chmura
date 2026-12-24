@@ -10,8 +10,9 @@ import (
 	"github.com/daropotter/chmura/internal/state"
 )
 
-const nodeAssignmentQuery = `SELECT a.node_id, p.space_id, a.version, g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent
-	FROM node_assignments a JOIN generations g ON g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id
+const nodeAssignmentColumns = `a.node_id, p.space_id, a.version, g.scope, g.slot_id, g.id, g.operation_id, g.version, g.intent`
+const nodeAssignmentQuery = `SELECT ` + nodeAssignmentColumns + `, 0 ` + nodeAssignmentRows
+const nodeAssignmentRows = `FROM node_assignments a JOIN generations g ON g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id
 	JOIN projects p ON p.id = a.scope `
 
 // AssignGeneration gives a slot's current generation to a node of the
@@ -128,13 +129,15 @@ const (
 	// A project keeps its newest version and the newest one that was ever ready, so
 	// a version that works is given up only for one that works. A version stops
 	// earlier when its deploy was canceled before it was ready. Of one version
-	// only the latest run stays, and none that missed its startup deadline. A
-	// newest version that exited stays until it is replaced, because its logs
-	// explain the failure. This never reverts: a version that must stop can no
-	// longer record readiness. The search for a newer ready version may read all
+	// only the latest run stays. This never reverts: a version that must stop can
+	// no longer record readiness. The search for a newer ready version may read all
 	// newer ones, so it comes last, when only a few generations are left.
-	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsRestarted + `
+	generationIsGivenUp = `(` + generationIsRestarted + `
 		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)) OR ` + newerVersionWasReady + `)`
+	// The process of a run that missed its startup deadline must stop as well. Its
+	// instance stays until the version is given up, like the one of a newest
+	// version that exited, because its logs explain the failure.
+	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsGivenUp + `)`
 )
 
 // ListNodeAssignments returns the assignments a node must run and supervise, in
@@ -143,21 +146,24 @@ const (
 // it failed to start. A restart joins the list once the instance it replaces is
 // gone.
 func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
-	return s.listNodeAssignments(ctx, nodeID, `NOT `+generationMustStop+` AND NOT `+generationFailed+` AND NOT `+generationWaitsForSlot)
+	return s.listNodeAssignments(ctx, nodeID, nodeAssignmentQuery, `NOT `+generationMustStop+` AND NOT `+generationFailed+` AND NOT `+generationWaitsForSlot)
 }
 
 // ListNodeRetirements returns the assignments whose process a node must stop,
-// in version order, until RecordNodeRetirement confirms each. A version that
-// failed to start and may keep its logs is in neither list.
+// in version order, until RecordNodeRetirement confirms each. One that missed its
+// startup deadline is listed twice: first to stop its process and keep its logs,
+// and once it is given up, to remove them. A version that failed to start and
+// whose process is gone is in neither list while it keeps its logs.
 func (s *Store) ListNodeRetirements(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {
-	return s.listNodeAssignments(ctx, nodeID, `a.stopped_at IS NULL AND `+generationMustStop)
+	return s.listNodeAssignments(ctx, nodeID, `SELECT `+nodeAssignmentColumns+`, NOT `+generationIsGivenUp+` `+nodeAssignmentRows,
+		`a.stopped_at IS NULL AND (a.logs_kept_at IS NULL AND `+generationTimedOut+` OR `+generationIsGivenUp+`)`)
 }
 
-func (s *Store) listNodeAssignments(ctx context.Context, nodeID, condition string) ([]state.NodeAssignment, error) {
+func (s *Store) listNodeAssignments(ctx context.Context, nodeID, query, condition string) ([]state.NodeAssignment, error) {
 	if _, err := s.GetNode(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, nodeAssignmentQuery+`WHERE a.node_id = ? AND `+condition+` ORDER BY a.version`, nodeID)
+	rows, err := s.db.QueryContext(ctx, query+`WHERE a.node_id = ? AND `+condition+` ORDER BY a.version`, nodeID)
 	if err != nil {
 		return nil, fmt.Errorf("list node assignments: %w", err)
 	}
@@ -177,14 +183,18 @@ func (s *Store) listNodeAssignments(ctx context.Context, nodeID, condition strin
 }
 
 // RecordNodeRetirement records that the process of a retired assignment no
-// longer exists on its node. Repeating it changes nothing. An assignment that
-// may still run conflicts.
-func (s *Store) RecordNodeRetirement(ctx context.Context, nodeID string, version int64) error {
+// longer exists on its node, and with logsKept that the instance stays with its
+// logs. Repeating it changes nothing. An assignment that may still run conflicts.
+func (s *Store) RecordNodeRetirement(ctx context.Context, nodeID string, version int64, logsKept bool) error {
 	stopped, err := time.Now().UTC().MarshalText()
 	if err != nil {
 		return fmt.Errorf("encode retirement time: %w", err)
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE node_assignments AS a SET stopped_at = COALESCE(a.stopped_at, ?)
+	column := "stopped_at"
+	if logsKept {
+		column = "logs_kept_at"
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE node_assignments AS a SET `+column+` = COALESCE(a.`+column+`, ?)
 		FROM generations g WHERE g.scope = a.scope AND g.slot_id = a.slot_id AND g.id = a.generation_id
 		AND a.node_id = ? AND a.version = ? AND `+generationMustStop, string(stopped), nodeID, version)
 	if err != nil {
@@ -207,6 +217,6 @@ func scanNodeAssignment(row interface{ Scan(...any) error }) (state.NodeAssignme
 	var assignment state.NodeAssignment
 	generation := &assignment.Generation
 	err := row.Scan(&assignment.NodeID, &assignment.SpaceID, &assignment.Version, &generation.Scope, &generation.SlotID, &generation.ID,
-		&generation.OperationID, &generation.Version, &generation.Intent)
+		&generation.OperationID, &generation.Version, &generation.Intent, &assignment.KeepLogs)
 	return assignment, err
 }

@@ -40,6 +40,8 @@ type nodeRuntime struct {
 	kubeconfig string
 	creates    atomic.Int32
 	exits      atomic.Bool
+	noPatch    atomic.Bool   // the kubeconfig may not patch pods
+	noKubelet  atomic.Bool   // nothing acts on an active deadline
 	clockAhead time.Duration // how far the node's clock is ahead when a process ends
 	mu         sync.Mutex
 	pods       map[string]*corev1.Pod
@@ -111,6 +113,23 @@ func (r *nodeRuntime) crash(image ...string) {
 			StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.NewTime(time.Now().Add(r.clockAhead)), ExitCode: 1, Reason: "Error"}}
 		r.pods[name] = pod
 	}
+}
+
+// reachDeadline stops an instance as the kubelet does when its active deadline
+// has passed: the instance and its logs stay.
+func (r *nodeRuntime) reachDeadline(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pods[name] == nil || r.noKubelet.Load() {
+		return
+	}
+	pod := r.pods[name].DeepCopy()
+	pod.ResourceVersion, pod.Status.Phase, pod.Status.Reason = pod.ResourceVersion+"1", corev1.PodFailed, "DeadlineExceeded"
+	if container := &pod.Status.ContainerStatuses[0]; container.State.Running != nil {
+		container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: container.ContainerID,
+			StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.Now(), Reason: "Completed"}}
+	}
+	r.pods[name] = pod
 }
 
 func (r *nodeRuntime) forgetAll() {
@@ -207,6 +226,24 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			_ = json.NewEncoder(w).Encode(stored)
 		case r.Method == http.MethodGet || r.Method == http.MethodDelete && stored == nil:
 			fail(w, http.StatusNotFound, metav1.StatusReasonNotFound, &metav1.StatusDetails{Name: path.Base(r.URL.Path), Kind: "pods"})
+		case r.Method == http.MethodPatch && runtime.noPatch.Load():
+			fail(w, http.StatusForbidden, metav1.StatusReasonForbidden, nil)
+		case r.Method == http.MethodPatch && stored != nil:
+			var patch corev1.Pod
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.UID != stored.UID || patch.ResourceVersion == "" ||
+				patch.Spec.ActiveDeadlineSeconds == nil || *patch.Spec.ActiveDeadlineSeconds < 1 {
+				t.Errorf("unexpected pod patch: %+v, %v", patch, err)
+			}
+			if patch.ResourceVersion != stored.ResourceVersion {
+				fail(w, http.StatusConflict, metav1.StatusReasonConflict, nil)
+				return
+			}
+			stored.ResourceVersion, stored.Spec.ActiveDeadlineSeconds = stored.ResourceVersion+"1", patch.Spec.ActiveDeadlineSeconds
+			runtime.mu.Lock()
+			runtime.pods[stored.Name] = stored
+			runtime.mu.Unlock()
+			time.AfterFunc(200*time.Millisecond, func() { runtime.reachDeadline(stored.Name) })
+			_ = json.NewEncoder(w).Encode(stored)
 		case r.Method == http.MethodDelete:
 			var options metav1.DeleteOptions
 			body, err := io.ReadAll(r.Body)

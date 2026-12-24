@@ -199,8 +199,10 @@ that both are supervised. Without `agent-node-id` nothing can stop it, so
 `chmura status` still lists it if it was ever ready.
 
 A new version that missed its startup deadline must stop, and so must one whose
-deploy was canceled before it was ready. One that exited has nothing to stop,
-so its Pod stays for its logs until the next deployment. `chmura status`
+deploy was canceled before it was ready. The process of one that missed its
+deadline is stopped first, and its Pod stays for its logs until the version is
+given up, usually by the next deployment. One that exited has nothing to stop, so
+its Pod stays in the same way. `chmura status`
 describes the newest deploy and lists an earlier version that is still in place.
 `chmura logs` reads the newest deploy, or with `--revision` a version that the
 status lists.
@@ -209,7 +211,10 @@ status lists.
 must stop. Once a generation is on this list it never leaves it for another
 reason than `Store.RecordNodeRetirement`, which records that the process is
 gone (`stopped_at`, schema version 17). An assignment that may still run
-returns `state.ErrConflict`.
+returns `state.ErrConflict`. The exception is a version that missed its startup
+deadline. It is listed with `KeepLogs` until the node reports that the process has
+stopped and the instance stays (`logs_kept_at`, schema version 23), and a second
+time, without `KeepLogs`, once the version is given up.
 
 ### HTTPS node join
 
@@ -333,6 +338,13 @@ For each retirement the agent deletes the instance, with its graceful shutdown
 period, and reports once it is gone. It deletes only an instance that matches
 the admitted intent. This also covers an instance that the server never heard
 about. The assignments of one slot run side by side.
+
+A retirement with `keep-logs` asks the agent to stop only the process. The agent
+sets the Pod's `activeDeadlineSeconds` to a time that has passed. The kubelet then
+stops the container within its grace period and leaves the Pod with its logs. If
+the k3s API refuses the change, for example because the kubeconfig may not patch
+Pods, the agent says so on standard error and deletes the instance instead. An
+agent of an earlier release deletes it as well.
 
 After first readiness the agent supervises the process. It reports when the
 process exits, with any exit code, when its `healthy` rule fails, and when its

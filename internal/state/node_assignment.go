@@ -10,6 +10,9 @@ type NodeAssignment struct {
 	SpaceID    string
 	Version    int64
 	Generation Generation
+	// KeepLogs is set on a retirement whose process must stop while its instance
+	// stays, because its logs explain a failed start.
+	KeepLogs bool
 }
 
 // AssignGenerationRequest selects a project slot's current generation and the

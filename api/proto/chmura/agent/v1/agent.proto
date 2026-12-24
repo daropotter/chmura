@@ -39,7 +39,7 @@ message SessionRequest {
     Heartbeat heartbeat = 1;
     // States what the agent has observed for one assignment.
     AssignmentReport assignment_report = 2;
-    // States that the process of one retirement no longer exists.
+    // States that the node has done what one retirement asks for.
     RetirementReport retirement_report = 3;
   }
 }
@@ -69,7 +69,8 @@ message DesiredState {
   // Ordered by version.
   repeated Assignment assignments = 1;
   // Earlier assignments whose process the node must stop, ordered by version.
-  // An entry stays until the node reported that the process is gone.
+  // An entry stays until the node reported it. A version can be listed again,
+  // when an instance that kept its logs is no longer needed.
   repeated Assignment retirements = 2;
 }
 
@@ -78,6 +79,8 @@ message DesiredState {
 message RetirementReport {
   // The assignment's version in the retirements of the desired state.
   int64 version = 1;
+  // Whether the instance stays with its logs. Otherwise it is gone as well.
+  bool logs_kept = 2;
 }
 
 // Assignment is one generation the node must run.
@@ -97,6 +100,9 @@ message Assignment {
   // What the server already holds for this assignment. Absent until a process
   // was reported. It lets a restarted agent continue instead of starting over.
   RecordedProcess recorded_process = 7;
+  // Only in retirements: stop the process, but keep the instance and its logs.
+  // An agent that cannot do that removes the instance.
+  bool keep_logs = 8;
 }
 
 // RecordedProcess is the process the server bound to an assignment.

@@ -230,8 +230,8 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 		for _, report := range work.unsent(session) {
 			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_AssignmentReport{AssignmentReport: report}})
 		}
-		for _, version := range work.unsentRetirements(session) {
-			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_RetirementReport{RetirementReport: &agentv1.RetirementReport{Version: version}}})
+		for _, report := range work.unsentRetirements(session) {
+			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_RetirementReport{RetirementReport: report}})
 		}
 	}
 	sendReports()

@@ -90,7 +90,7 @@ func TestRestartAssignedKeepsTheSlotOnItsNode(t *testing.T) {
 
 	// The successor waits until the failed instance is gone.
 	lists("before retirement", 0, 1)
-	if err := store.RecordNodeRetirement(ctx, node.ID, 1); err != nil {
+	if err := store.RecordNodeRetirement(ctx, node.ID, 1, false); err != nil {
 		t.Fatal(err)
 	}
 	lists("after retirement", 1, 0)
@@ -104,7 +104,7 @@ func TestRestartAssignedKeepsTheSlotOnItsNode(t *testing.T) {
 	if err := restart("op-2", "op-3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordNodeRetirement(ctx, node.ID, 2); err != nil {
+	if err := store.RecordNodeRetirement(ctx, node.ID, 2, false); err != nil {
 		t.Fatal(err)
 	}
 	run("op-3", false, state.ProcessStartupTimeout)

@@ -118,5 +118,9 @@ func sameInstance(desired, pod *corev1.Pod) bool {
 	if actual.PreemptionPolicy != nil && *actual.PreemptionPolicy == corev1.PreemptLowerPriority {
 		actual.PreemptionPolicy = nil
 	}
+	if actual.ActiveDeadlineSeconds != nil && *actual.ActiveDeadlineSeconds == stopDeadlineSeconds {
+		// StopDeploy stopped this instance.
+		actual.ActiveDeadlineSeconds = nil
+	}
 	return apiequality.Semantic.DeepEqual(*actual, desired.Spec)
 }

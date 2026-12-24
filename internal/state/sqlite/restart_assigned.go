@@ -28,7 +28,7 @@ const generationNeedsRestart = `NOT ` + generationMustStop + ` AND ` + versionWa
 // ListRestartCandidates returns the failed assignments of a node that a
 // restart may replace. The caller decides when.
 func (s *Store) ListRestartCandidates(ctx context.Context, nodeID string) ([]state.RestartCandidate, error) {
-	assignments, err := s.listNodeAssignments(ctx, nodeID, generationNeedsRestart)
+	assignments, err := s.listNodeAssignments(ctx, nodeID, nodeAssignmentQuery, generationNeedsRestart)
 	if err != nil {
 		return nil, err
 	}

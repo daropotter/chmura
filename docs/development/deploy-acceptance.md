@@ -254,7 +254,10 @@ starts each deployment, records its generation, and
 [assigns it to the node](cluster-state.md#assigned-work). It does not run the
 work itself, so a deployment waits until the agent is connected with
 `--kubeconfig`. The node must be enrolled in the project's cluster, and the
-server needs `--agent-listen`.
+server needs `--agent-listen`. The agent's kubeconfig must allow creating, reading,
+watching, patching and deleting Pods in the namespace. Without permission to patch
+them everything works, except that a version that missed its `startup-timeout` is
+removed together with its logs.
 
 A later deployment of the project updates the running application. The node
 runs both versions until the new one is ready, and then
@@ -318,7 +321,9 @@ The HTTPS route reads the bound process for the current deploy and slot
 generation. The runtime verifies the exact process before and after the
 read. The server confirms that the project still selects that process before
 returning any bytes. This supports a running or exited process whose logs are
-still available. The kubeconfig must allow reading Pods and their logs.
+still available. After a `startup-timeout` the agent stops the process and
+[keeps its logs](cluster-state.md#assigned-work) until the next deployment. The
+kubeconfig must allow reading Pods and their logs.
 
 While an earlier version is still in place, `--revision <revision-id>` reads its
 logs instead. The ID is the one that `chmura status` shows for it, and the current
@@ -362,10 +367,11 @@ process, so `kubectl` must be installed and allowed to do that.
 `TestAgentLastWorkingVersionOnK3s` covers the version that serves while a later
 deploy does not become ready. It ends the serving process once during an update
 that never becomes ready and once after that update has failed. It checks that
-the version comes back each time without disturbing the update, that `status`
-shows it as the earlier version still in place, that `logs --revision` reads its
-logs for that long, and that a good update then replaces it. It uses
-`kubectl exec` as well.
+the failed update is stopped but keeps its logs until the next deploy, that the
+version comes back each time without disturbing the update, that `status` shows
+it as the earlier version still in place, that `logs --revision` reads its logs
+for that long, and that a good update then replaces it. It uses `kubectl exec`
+as well.
 
 `TestAgentRenameOnK3s` covers a manifest that names the application differently.
 The old name serves, and is restarted after a failure, while the new one does

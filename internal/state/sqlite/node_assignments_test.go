@@ -239,7 +239,7 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	expect("first version ready", []int64{1}, nil)
 	two := admit("two", 1)
 	expect("second version starting", []int64{1, 2}, nil)
-	if err := store.RecordNodeRetirement(ctx, node.ID, 1); !errors.Is(err, state.ErrConflict) {
+	if err := store.RecordNodeRetirement(ctx, node.ID, 1, false); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("the serving version was recorded as stopped: %v", err)
 	}
 	observe(two, false)
@@ -253,11 +253,11 @@ func TestNodeRetirementsFollowReadinessAndFailure(t *testing.T) {
 	observe(four, true)
 	expect("fourth version ready", []int64{4}, []int64{1, 2, 3})
 
-	if err := store.RecordNodeRetirement(ctx, neighbor.ID, 1); !errors.Is(err, state.ErrNotFound) {
+	if err := store.RecordNodeRetirement(ctx, neighbor.ID, 1, false); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("another node's retirement was accepted: %v", err)
 	}
 	for range 2 {
-		if err := store.RecordNodeRetirement(ctx, node.ID, 2); err != nil {
+		if err := store.RecordNodeRetirement(ctx, node.ID, 2, false); err != nil {
 			t.Fatal(err)
 		}
 	}
