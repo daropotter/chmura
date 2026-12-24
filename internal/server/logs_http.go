@@ -15,13 +15,14 @@ import (
 
 type adminProjectLogsStore interface {
 	adminAuthenticator
-	GetProjectLogProcess(context.Context, string, string) (state.Process, error)
+	GetProjectLogProcess(context.Context, string, string, string) (state.Process, error)
 }
 
 // RegisterProjectLogsRoute exposes bounded log snapshots for the project
-// configured to use the supplied runtime.
+// configured to use the supplied runtime: of its current deploy, or of the
+// revision in the path, which must be the current one or still in place.
 func RegisterProjectLogsRoute(mux *http.ServeMux, store adminProjectLogsStore, project state.Project, resolver k3s.Resolver) {
-	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/logs", func(w http.ResponseWriter, r *http.Request) {
+	read := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !authorizeAdmin(w, r, store, "project logs") {
 			return
@@ -41,9 +42,14 @@ func RegisterProjectLogsRoute(mux *http.ServeMux, store adminProjectLogsStore, p
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		process, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID)
+		revision := r.PathValue("revision")
+		process, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID, revision)
 		if errors.Is(err, state.ErrNotFound) {
-			writeAPIError(w, http.StatusNotFound, "current deploy has no recorded process")
+			problem := "current deploy has no recorded process"
+			if revision != "" {
+				problem = "revision is not in place or has no recorded process"
+			}
+			writeAPIError(w, http.StatusNotFound, problem)
 			return
 		}
 		if err != nil {
@@ -55,7 +61,7 @@ func RegisterProjectLogsRoute(mux *http.ServeMux, store adminProjectLogsStore, p
 			writeLogReadError(w, ctx, err)
 			return
 		}
-		current, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID)
+		current, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID, revision)
 		sameProcess := current.Scope == process.Scope && current.SlotID == process.SlotID && current.GenerationID == process.GenerationID &&
 			bytes.Equal(current.Identity, process.Identity) && current.StartedAt.Equal(process.StartedAt)
 		switch {
@@ -68,7 +74,9 @@ func RegisterProjectLogsRoute(mux *http.ServeMux, store adminProjectLogsStore, p
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(data)
 		}
-	})
+	}
+	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/logs", read)
+	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/revisions/{revision}/logs", read)
 }
 
 func writeLogReadError(w http.ResponseWriter, ctx context.Context, err error) {

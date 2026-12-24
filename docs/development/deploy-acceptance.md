@@ -304,7 +304,8 @@ update, after a failed one, and when no node can
 renamed application replaced. The slot of such a version differs from the
 current one when the update renamed the application. Each entry has its `slot`,
 revision, `restarts` and process facts. The list is absent when there is none.
-Logs always belong to the current deploy.
+[Logs](#read-application-logs) belong to the current deploy unless a revision is
+named.
 
 ## Read application logs
 
@@ -318,6 +319,16 @@ generation. The runtime verifies the exact process before and after the
 read. The server confirms that the project still selects that process before
 returning any bytes. This supports a running or exited process whose logs are
 still available. The kubeconfig must allow reading Pods and their logs.
+
+While an earlier version is still in place, `--revision <revision-id>` reads its
+logs instead. The ID is the one that `chmura status` shows for it, and the current
+deploy's own ID works as well. The CLI then reads
+`GET /v1/spaces/{space}/projects/{project}/revisions/{revision}/logs`, which has
+the same rules and limits. The logs come from the latest process of that version.
+A revision that is no longer in place, or whose restart has no process yet,
+returns `404`, and so does a server without this route. Both routes return `409`
+if the process has stopped and its instance is gone, or if it changes during the
+read.
 
 The default tail is 100 lines and each response is bounded to 1 MiB. Request
 fewer lines if a snapshot exceeds the limit.

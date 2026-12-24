@@ -531,7 +531,7 @@ chmura doctor
 === "Observability & diagnostics"
 
     ```bash
-    chmura logs      # --follow, --since, --tail, --output json
+    chmura logs      # --follow, --since, --tail, --revision, --output json
     chmura events    # --since, --type, --follow
     chmura metrics   # --output json
     chmura doctor

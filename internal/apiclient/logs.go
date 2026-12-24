@@ -11,12 +11,20 @@ import (
 	"github.com/daropotter/chmura/internal/api"
 )
 
-// ProjectLogs reads the last tail lines of the current deployment's process.
-func (c *Client) ProjectLogs(ctx context.Context, target DeployTarget, token string, tail int64) ([]byte, error) {
+// ProjectLogs reads the last tail lines of the current deployment's process, or
+// with a revision ID, of that version if it is still in place.
+func (c *Client) ProjectLogs(ctx context.Context, target DeployTarget, token, revisionID string, tail int64) ([]byte, error) {
 	if tail <= 0 {
 		return nil, errors.New("tail must be a positive line count")
 	}
-	request, err := c.newProjectRequest(ctx, http.MethodGet, target, "logs", token, nil)
+	resource := []string{"logs"}
+	if revisionID != "" {
+		if !api.ValidOperationID(revisionID) {
+			return nil, errors.New("a valid revision ID is required")
+		}
+		resource = []string{"revisions", revisionID, "logs"}
+	}
+	request, err := c.newProjectRequest(ctx, http.MethodGet, target, token, nil, resource...)
 	if err != nil {
 		return nil, err
 	}
