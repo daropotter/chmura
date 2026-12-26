@@ -145,8 +145,9 @@ documented — not a historical log — so terminology matches the rest of these
     startup probe.
 3. `healthy` does not apply until `ready` succeeds once; no readiness within
     `startup-timeout` means the instance failed.
-4. `healthy` is opt-in; without it, only a process crash restarts. It watches the
-    process only unless given its own `check`, and never the readiness check.
+4. `healthy` is opt-in; without it, an instance that became ready restarts only
+    when its process crashes. The rule watches the process only unless given its
+    own `check`, and never the readiness check.
 5. A check is `http`, `tcp`, `process`, or `exec`, and names a port by name, never
     a number. `exec` is the general extension point.
 6. No check means `process-only` readiness — named and shown wherever state

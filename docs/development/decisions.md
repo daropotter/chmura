@@ -405,9 +405,9 @@ used to hang.
 
 ## A version that missed its startup deadline is stopped in place
 
-The process must stop, because its deploy has failed. The agent does that by
-setting the Pod's `activeDeadlineSeconds`, and deletes the Pod only when the
-version is given up.
+The process must stop, because its deploy or restart has failed. The agent does
+that by setting the Pod's `activeDeadlineSeconds`, and deletes the Pod only when
+the version is given up or restarted.
 
 **Why.** The logs explain why the application did not start, and deleting the Pod
 removes them. Copying them to the state database would store whatever secrets an
@@ -419,7 +419,7 @@ already keeps its Pod when its process exits, so both failures now behave alike.
 - The agent needs permission to patch Pods. Without it the agent deletes the Pod,
   as before.
 - A stopped Pod reserves no CPU or memory, but its files stay on the node until
-  the next deploy.
+  the next deploy or restart.
 - The logs live on the node. They are lost if the node or the Pod is removed.
 
 ## A process is checked before it is failed for its startup deadline

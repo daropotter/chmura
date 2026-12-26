@@ -27,11 +27,14 @@ func TestRestartDelayGrowsUntilTheApplicationIsStable(t *testing.T) {
 		failures []state.ProcessFailure
 		want     time.Duration
 	}{
-		"first failure":         {runs(short), 0},
-		"stable before":         {runs(time.Hour, short, short), 0},
-		"second in a row":       {runs(short, short), 10 * time.Second},
-		"third in a row":        {runs(short, short, short), 20 * time.Second},
-		"stable run in between": {runs(short, time.Hour, short), 0},
+		"first failure":   {runs(short), 0},
+		"stable before":   {runs(time.Hour, short, short), 0},
+		"second in a row": {runs(short, short), 10 * time.Second},
+		"third in a row":  {runs(short, short, short), 20 * time.Second},
+		// The failure that ends a stable run is the first one of the new series.
+		"second after a stable run":       {runs(short, time.Hour, short), 10 * time.Second},
+		"third after a stable run":        {runs(short, short, time.Hour, short), 20 * time.Second},
+		"missed start after a stable run": {append(neverReady(runs(short)), runs(time.Hour)...), 10 * time.Second},
 		// A long startup-timeout is not a stable run.
 		"long starts":            {neverReady(runs(time.Hour, time.Hour, time.Hour)), 20 * time.Second},
 		"many failures in a row": {runs(many...), 5 * time.Minute},

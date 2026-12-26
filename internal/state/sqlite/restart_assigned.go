@@ -84,7 +84,8 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 // once: it orders the restart, and the successor's process shows the outcome.
 // The version of the successor is the slot's next one, also when a newer version
 // is starting, and it does not replace that version. A generation that did not
-// fail, was already restarted or must stop conflicts, also after a lost response.
+// fail, was already restarted, whose version was never ready or is given up
+// conflicts, also after a lost response.
 func (s *Store) RestartAssigned(ctx context.Context, request state.RestartAssignedRequest) (state.NodeAssignment, error) {
 	assignment, err := s.restartAssigned(ctx, request)
 	if err != nil && ctx.Err() != nil {

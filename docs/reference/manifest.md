@@ -209,10 +209,10 @@ health:
 | `check.http.expect-status` | list of integers | `[200]` | HTTP statuses accepted as success. Redirects are not followed automatically. |
 | `ready.successes` | integer | `1` | Consecutive successes that grant readiness. |
 | `ready.unready-failures` | integer | `3` | Consecutive failures that revoke it (out of traffic). |
-| `healthy` | object | *(absent)* | Opt-in health rule. Absent means only a process crash restarts. Watches the process only unless given its own `check`; **never** the readiness check. |
+| `healthy` | object | *(absent)* | Opt-in health rule. Absent means that an instance that became ready restarts only when its process crashes. Watches the process only unless given its own `check`; **never** the readiness check. |
 | `healthy.unhealthy-failures` | integer | — | Consecutive failures that kill and restart the instance. |
 | `healthy.check` | object | *(process)* | Optional own probe — keep it local to the process, never a downstream. |
-| `startup-timeout` | duration | `2m` | Max time from process start to first readiness before the instance is failed; image pulling is excluded. |
+| `startup-timeout` | duration | `2m` | Max time from process start to first readiness before the instance is failed; image pulling is excluded. A version that was ready before is then restarted; a deploy that never became ready fails. |
 
 The same interval, timeout and HTTP-status defaults apply to an explicit
 `healthy.check`, independently of the readiness probe. Omitted `healthy` remains
