@@ -481,10 +481,10 @@ starting. After a failed deploy they show the last one:
 | `image-platform-mismatch` | The image has no variant for the operating system and CPU of the node. | Build the image for the node as well. |
 | `registry-unreachable` | The node cannot connect to the registry, or the name of the registry is wrong. | Check the name, then the network of the node. |
 | `registry-rate-limited` | The registry refuses more downloads for now. | Wait, or use another registry. |
-| `image-pull-failed` | The node could not get the image for another reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. | Read the output of the node's agent. |
+| `image-pull-failed` | The node could not get the image for another reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. | Read the output of the node's agent, or of the server if it runs the application itself. |
 | `insufficient-capacity` | The node has too little free CPU or memory for one more instance, or too many instances. During an update the earlier version keeps its share. | Make room on the node. |
-| `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent. |
-| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent. |
+| `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent, or of the server if it runs the application itself. |
+| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent or of the server that runs the application itself. |
 
 Chmura keeps trying, because a registry can come back. You do not have to wait for the
 end of a deploy: correct the image and deploy again, and the new deploy replaces the

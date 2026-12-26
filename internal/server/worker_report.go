@@ -40,9 +40,10 @@ func (r *passReports) next(err error) error {
 		r.last = text
 		return toldError{err, fmt.Sprintf("%s. The runtime says about the start: %q", text, held.Detail)}
 	}
-	// Between two instances a look proves nothing, so the known problem still holds.
-	unproved := strings.HasSuffix(text, ": "+k3s.ErrInstanceUnavailable.Error()) && r.contacts.hasOwn()
-	if text == r.last || unproved {
+	// Between two instances a look proves nothing, so the known problem of that deploy
+	// still holds. An error of several deploys names no operation here and is told.
+	operationID, unproved := strings.CutSuffix(strings.TrimPrefix(text, "deploy "), ": "+k3s.ErrInstanceUnavailable.Error())
+	if text == r.last || unproved && r.contacts.startProblem(operationID) != "" {
 		return nil
 	}
 	r.last = text

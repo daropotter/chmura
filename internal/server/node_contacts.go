@@ -137,15 +137,6 @@ func (c *NodeContacts) clearOwn(operationID string) {
 	delete(c.own, operationID)
 }
 
-func (c *NodeContacts) hasOwn() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.own) > 0
-}
-
 // keepOwn forgets the problems of all other deploys, which have ended.
 func (c *NodeContacts) keepOwn(open []state.DeployWork) {
 	if c == nil {

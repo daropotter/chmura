@@ -49,3 +49,20 @@ func TestWorkerTellsEachErrorOnceUntilItChanges(t *testing.T) {
 		t.Fatal("an instance that is unavailable without a known problem is not told")
 	}
 }
+
+// One pass covers the deploys of several projects.
+func TestAKnownProblemHidesNoErrorOfAnotherDeploy(t *testing.T) {
+	contacts := &NodeContacts{}
+	contacts.recordOwn("op_a", &k3s.StartProblemError{Problem: state.ImageNotFound})
+	reports := passReports{contacts: contacts}
+	waits := fmt.Errorf("deploy op_b: %w", k3s.ErrInstanceUnavailable)
+	if told := reports.next(errors.Join(fmt.Errorf("deploy op_a: %w", errors.New("database is busy")), waits)); told == nil || !strings.Contains(told.Error(), "database is busy") {
+		t.Fatalf("the new error of the first deploy is lost: %v", told)
+	}
+	if told := reports.next(waits); told == nil {
+		t.Fatal("the second deploy has no known problem, so its error is new")
+	}
+	if told := reports.next(fmt.Errorf("deploy op_a: %w", k3s.ErrInstanceUnavailable)); told != nil {
+		t.Fatalf("a look that proved nothing is told: %v", told)
+	}
+}
