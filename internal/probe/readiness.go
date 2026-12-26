@@ -21,6 +21,8 @@ type Readiness struct {
 
 // MonitorReadiness applies readiness rules to a serial schedule of an explicit
 // validated probe. processStartedAt is a runtime fact, not the monitor's start time.
+// The startup deadline counts from it, except that a process is never failed
+// before this monitor had the time to check it.
 // attempt must honor cancellation and treat its resolved probe as immutable.
 // onChange runs serially for the initial state and changes; it must return
 // promptly and update local state rather than perform blocking outbound I/O.
@@ -44,6 +46,24 @@ func MonitorReadinessWithHistory(ctx context.Context, processStartedAt time.Time
 		&completion{notify: notifications, ready: notifications})
 }
 
+// startupDeadline is the end of the startup budget, which counts from the process
+// start. A monitor that starts late, for example after its agent was restarted,
+// did not see what the process did meanwhile. It therefore gets at least the time
+// that the required successful checks may take, but never more than a new budget.
+func startupDeadline(processStartedAt, monitoredFrom time.Time, config *manifest.Health) time.Time {
+	budget := time.Duration(config.StartupTimeout)
+	check := time.Duration(config.Check.Timeout) + time.Duration(config.Check.Interval)
+	grace := budget
+	if check > 0 && time.Duration(config.Ready.Successes) <= budget/check {
+		grace = time.Duration(config.Ready.Successes) * check
+	}
+	deadline, earliest := processStartedAt.Add(budget), monitoredFrom.Add(grace)
+	if deadline.Before(earliest) {
+		return earliest
+	}
+	return deadline
+}
+
 func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health, everReady bool,
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness), results *completion) error {
 	if err := contextError(ctx); err != nil {
@@ -56,7 +76,7 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	if config.StartupTimeout <= 0 || config.Check.Interval <= 0 || config.Check.Timeout <= 0 || config.Ready.Successes <= 0 || config.Ready.UnreadyFailures <= 0 {
 		return errors.New("readiness timings and thresholds must be positive")
 	}
-	deadline := processStartedAt.Add(time.Duration(config.StartupTimeout))
+	deadline := startupDeadline(processStartedAt, time.Now(), config)
 	state := Readiness{EverReady: everReady}
 	failStartup := func() error {
 		if err := contextError(ctx); err != nil {
@@ -65,9 +85,6 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 		state.StartupFailed = true
 		onChange(state)
 		return ErrStartupTimeout
-	}
-	if !state.EverReady && !time.Now().Before(deadline) {
-		return failStartup()
 	}
 	onChange(state)
 	workerCtx, cancel := context.WithCancel(ctx)

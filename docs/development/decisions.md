@@ -418,3 +418,20 @@ already keeps its Pod when its process exits, so both failures now behave alike.
 - A stopped Pod reserves no CPU or memory, but its files stay on the node until
   the next deploy.
 - The logs live on the node. They are lost if the node or the Pod is removed.
+
+## A process is checked before it is failed for its startup deadline
+
+`startup-timeout` counts from the process start. When the monitor starts late, it
+first gets the time that the required successful checks may take, at most one
+`startup-timeout`.
+
+**Why.** The deadline used to be decided by the clock alone. An agent that was
+restarted while an application started, and returned after the deadline, stopped a
+process that worked. The same happened after a gap in access to the k3s API.
+
+**Consequences.**
+
+- A broken application whose deadline passed unwatched fails a few seconds after
+  the agent returns, not at once.
+- Every return allows these few seconds again. An agent that is restarted more
+  often than that does not decide.

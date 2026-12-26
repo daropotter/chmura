@@ -409,14 +409,15 @@ func TestDurableSupervisionRetainsStartupFailureWithoutRestartOutcome(t *testing
 	client := observerClient(t, pod, func(w http.ResponseWriter, r *http.Request) { openWatch(w); <-r.Context().Done() })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	var probes atomic.Int32
 	supervisor := k3s.Supervisor{Resolver: k3s.Resolver{Client: client}, Network: probe.Network{DialContext: func(context.Context, string, string) (net.Conn, error) {
-		t.Error("expired startup performed a probe")
-		return nil, errors.New("unexpected probe")
+		probes.Add(1)
+		return nil, errors.New("test application unavailable")
 	}}}
 	result, err := supervisor.ResumeDurable(ctx, store, cycleRequest(resume), cycleOptions())
 	var restart *k3s.RestartNeededError
-	if err != nil || !errors.Is(result.Outcome, probe.ErrStartupTimeout) || errors.As(result.Outcome, &restart) || result.Process.Terminal == nil || result.Process.Terminal.Cause != state.ProcessStartupTimeout {
-		t.Fatalf("startup outcome: %#v %v", result, err)
+	if err != nil || !errors.Is(result.Outcome, probe.ErrStartupTimeout) || errors.As(result.Outcome, &restart) || result.Process.Terminal == nil || result.Process.Terminal.Cause != state.ProcessStartupTimeout || probes.Load() == 0 {
+		t.Fatalf("startup outcome after %d probes: %#v %v", probes.Load(), result, err)
 	}
 }
 

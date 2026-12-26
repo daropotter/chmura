@@ -499,6 +499,47 @@ func TestAgentContinuesUnfinishedWorkAfterARestart(t *testing.T) {
 	}
 }
 
+// The startup deadline passes while no agent watches. The next agent checks the
+// process before it decides.
+func TestAgentChecksAProcessWhoseStartupDeadlinePassedUnwatched(t *testing.T) {
+	for _, mode := range []struct {
+		name  string
+		ready bool
+		want  state.OperationStatus
+	}{{"working", true, state.OperationSucceeded}, {"broken", false, state.OperationFailed}} {
+		t.Run(mode.name, func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			// Three seconds are left of the default startup-timeout.
+			runtime.shape = func(pod *corev1.Pod) {
+				pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(3*time.Second - 2*time.Minute))
+			}
+			deploy := assignDeploy(t, fixture)
+			_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			var process state.Process
+			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				var err error
+				if process, err = deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatalf("agent did not report the process: %v", err)
+				}
+			}
+			stop()
+			awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+			deploy.ready.Store(mode.ready)
+			time.Sleep(time.Until(process.StartedAt.Add(2*time.Minute + 100*time.Millisecond)))
+			startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			operation := deploy.await(t, mode.want)
+			if !mode.ready && !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
+				t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+			}
+			if creates := runtime.creates.Load(); creates != 1 {
+				t.Fatalf("agents created %d instances, want 1", creates)
+			}
+		})
+	}
+}
+
 func TestAgentWithoutRuntimeAccessSaysThatWorkIsWaiting(t *testing.T) {
 	fixture := enrollAgent(t)
 	assignDeploy(t, fixture)

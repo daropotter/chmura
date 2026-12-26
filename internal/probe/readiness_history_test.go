@@ -77,13 +77,48 @@ func TestReadinessHistoryNeverRearmsStartupTimeout(t *testing.T) {
 	})
 }
 
-func TestReadinessWithoutHistoryDoesNotRenewExpiredStartupBudget(t *testing.T) {
-	var last probe.Readiness
-	attempts := 0
-	err := probe.MonitorReadinessWithHistory(context.Background(), time.Now().Add(-3*time.Minute), readinessConfig(), false,
-		func(context.Context, manifest.Probe) error { attempts++; return nil }, func(state probe.Readiness) { last = state })
-	if !errors.Is(err, probe.ErrStartupTimeout) || attempts != 0 || last != (probe.Readiness{StartupFailed: true}) {
-		t.Fatalf("expired generation: state=%#v attempts=%d error=%v", last, attempts, err)
+// Nobody watched the process when its startup deadline passed, so the clock alone
+// does not show that it failed.
+func TestReadinessWithoutHistoryChecksAnExpiredProcessBeforeFailingIt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		outcomes []error
+		attempts int32
+		ready    bool
+	}{
+		{"works", []error{nil, nil}, 2, true},
+		{"works after one failure", []error{errors.New("busy"), nil, nil}, 3, true},
+		{"never works", nil, 6, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				config := readinessConfig()
+				config.Ready.Successes = 2
+				var last probe.Readiness
+				var attempts atomic.Int32
+				err := probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), config, false,
+					func(context.Context, manifest.Probe) error {
+						if i := int(attempts.Add(1)) - 1; i < len(tc.outcomes) {
+							return tc.outcomes[i]
+						}
+						return errors.New("not ready")
+					}, func(state probe.Readiness) {
+						last = state
+						if state.Ready {
+							cancel()
+						}
+					})
+				if tc.ready {
+					if !errors.Is(err, context.Canceled) || last != (probe.Readiness{Ready: true, EverReady: true}) || attempts.Load() != tc.attempts {
+						t.Fatalf("working process: state=%#v attempts=%d error=%v", last, attempts.Load(), err)
+					}
+				} else if !errors.Is(err, probe.ErrStartupTimeout) || last != (probe.Readiness{StartupFailed: true}) || attempts.Load() != tc.attempts {
+					t.Fatalf("failed process: state=%#v attempts=%d error=%v", last, attempts.Load(), err)
+				}
+			})
+		})
 	}
 }
 
