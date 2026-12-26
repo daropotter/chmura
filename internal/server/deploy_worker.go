@@ -17,10 +17,6 @@ const deployWorkerStartKey = "deploy-worker-start-v1"
 // placement provider cannot use without a digest.
 var ErrDeployImageDigestRequired = errors.New("deployment requires an image declared by digest")
 
-// errDeployNeedsItsAgent reports an update that was given to a node before the
-// configuration lost it. The server cannot retire the version it replaces.
-var errDeployNeedsItsAgent = errors.New("this update belongs to a node, whose agent finishes it over --agent-listen; if no node has it yet, set agent-node-id again")
-
 type DeployWorkerStore interface {
 	k3s.DeployOwnerStore
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
@@ -120,17 +116,8 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		if err != nil {
 			return err
 		}
-		if w.AgentNodeID == "" {
-			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
-			if err != nil {
-				return err
-			}
-			for _, slot := range slots {
-				// A version replaces one in its own slot, or one under another name.
-				if slot.ID == item.GenerationID && slot.Version > 1 || slot.SlotID != item.SlotID && item.NodeID != "" {
-					return errDeployNeedsItsAgent
-				}
-			}
+		if err := w.checkNode(ctx, item); err != nil {
+			return err
 		}
 		request.Instance = instance
 	} else {
@@ -168,6 +155,37 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		return w.failPreflight(ctx, item, state.DeployUnsupportedPlan)
 	}
 	return err
+}
+
+// checkNode reports an admitted deploy that this worker cannot finish, because the
+// configuration does not name its node. The node's agent finishes it. A server
+// without a node takes over a first version, but it cannot retire the version that
+// an update replaces, which may have another name.
+func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) error {
+	if w.AgentNodeID != "" && (item.NodeID == "" || item.NodeID == w.AgentNodeID) {
+		return nil
+	}
+	if w.AgentNodeID == "" {
+		admitted, err := w.Store.GetGeneration(ctx, item.Project.ID, item.SlotID, item.GenerationID)
+		if err != nil {
+			return err
+		}
+		update := admitted.Version > 1
+		if !update && item.NodeID != "" {
+			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
+			if err != nil {
+				return err
+			}
+			update = len(slots) > 1
+		}
+		if !update {
+			return nil
+		}
+	}
+	if item.NodeID == "" {
+		return errors.New("the update has no node yet; set agent-node-id again")
+	}
+	return fmt.Errorf("the deploy waits for the agent of node %s", item.NodeID)
 }
 
 // execute runs the deploy here, or hands it to the configured agent. Both are

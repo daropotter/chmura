@@ -22,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/daropotter/chmura/internal/cli"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
@@ -333,6 +334,124 @@ func TestInterruptedUpdateEndsWithoutAgentNode(t *testing.T) {
 			expect("c")
 		})
 	}
+}
+
+// A server whose configuration does not name the node of an admitted deploy leaves
+// it to that node and says so, but finishes every deploy that only it can finish.
+func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	spaceID, projectID, _ := strings.Cut(target, "/")
+	store, err := sqlite.Open(ctx, fixture.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	withNode, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutNode, otherNode := withNode, withNode
+	withoutNode.AgentNodeID, otherNode.AgentNodeID = "", "node_other"
+
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	var head state.RevisionSelection
+	submit := func(application, version string) string {
+		t.Helper()
+		accepted, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{SpaceID: spaceID, ProjectID: projectID, IdempotencyKey: application + version,
+			ExpectedVersion: head.Version, ExpectedRevisionID: head.RevisionID,
+			Manifest: []byte(fmt.Sprintf("version: 1\nname: shop\napplications:\n  %s:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+				application, strings.Repeat(version, 64), app.Listener.Addr().(*net.TCPAddr).Port))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		head = accepted.Selection
+		return accepted.Operation.ID
+	}
+	status := func(id string) state.OperationStatus {
+		t.Helper()
+		operation, err := store.Get(ctx, projectID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return operation.Status
+	}
+	finish := func(id string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); status(id) == state.OperationRunning; time.Sleep(20 * time.Millisecond) {
+			if err := withoutNode.RunOnce(ctx); time.Now().After(deadline) {
+				t.Fatalf("the server does not finish the deploy: %v", err)
+			}
+		}
+		if got := status(id); got != state.OperationSucceeded {
+			t.Fatalf("deploy ended as %s", got)
+		}
+	}
+	leftToNode := func(moment, id string) {
+		t.Helper()
+		for _, worker := range []server.DeployWorker{withoutNode, otherNode} {
+			if err := worker.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), fixture.nodeID) {
+				t.Fatalf("%s: a server with node %q does not name the node of the update: %v", moment, worker.AgentNodeID, err)
+			}
+		}
+		if got := status(id); got != state.OperationRunning {
+			t.Fatalf("%s: update is %s", moment, got)
+		}
+	}
+	admit := func() {
+		t.Helper()
+		if err := withNode.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Nothing has to be retired for a first deploy, so the server takes it over.
+	first := submit("web", "a")
+	admit()
+	finish(first)
+
+	update := submit("web", "b")
+	admit()
+	leftToNode("update", update)
+	serving, err := store.GetProcess(ctx, projectID, "web/0", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RecordProcessTerminal(ctx, state.ProcessTerminalObservation{Scope: projectID, SlotID: "web/0", GenerationID: first, IdempotencyKey: "exit",
+		Identity: serving.Identity, StartedAt: serving.StartedAt, Terminal: state.ProcessTerminal{Cause: state.ProcessExited, OccurredAt: serving.StartedAt, Evidence: []byte("{}")}}); err != nil {
+		t.Fatal(err)
+	}
+	admit()
+	if generation, err := store.CurrentGeneration(ctx, projectID, "web/0"); err != nil || generation.Version != 3 {
+		t.Fatalf("the serving version was not restarted: %+v, %v", generation, err)
+	}
+	leftToNode("serving version restarted", update)
+	renamed := submit("site", "c")
+	admit()
+	leftToNode("another name", renamed)
+
+	// An earlier release ran a renamed application on the server itself.
+	old := submit("shop", "d")
+	prepared, err := server.PrepareDeploy(ctx, store, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := withoutNode.Place(ctx, prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance.Plan = prepared.Plan
+	if _, err := k3s.AdmitDeploy(ctx, store, k3s.DeployOwnerRequest{Start: state.DeployStart{SpaceID: spaceID, ProjectID: projectID, OperationID: old,
+		OperationVersion: prepared.OperationVersion, RevisionID: head.RevisionID, RevisionVersion: head.Version, IdempotencyKey: "deploy-worker-start-v1"},
+		SlotID: "shop/0", GenerationID: old, Instance: instance}, ""); err != nil {
+		t.Fatal(err)
+	}
+	finish(old)
 }
 
 func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {

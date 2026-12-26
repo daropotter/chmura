@@ -274,12 +274,14 @@ yet given to a node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or
 remove the field while a deployment is running. If it is removed, an update that a
 node already has stays with that node, and its agent finishes it as long as the
-server runs with `--agent-listen`.
+server runs with `--agent-listen`. Until then the server names the node on
+standard error.
 
-The worker records `failed` before starting an accepted deployment if the
+The worker records `failed` before anything of an accepted deployment runs if the
 configured placement requires a digest that the declaration lacks or the
-executor rejects its readiness plan. SQLite checks the current desired
-revision and pending operation version when writing this result.
+executor rejects its readiness plan. When writing this result, SQLite checks the
+current desired revision and operation version, and that a started deployment has
+no admitted generation.
 
 The worker receives only operations for the configured space and project. The
 server waits for worker shutdown before closing SQLite. An installation started
