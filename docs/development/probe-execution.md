@@ -134,8 +134,8 @@ and never more than one `startup-timeout`. With the defaults that is 14 seconds.
 The monitor notes once per second that it runs. A gap of more than 2 seconds means
 that its process or machine was paused, for example by a frozen container. It is
 then treated like a monitor that starts late: it checks the process before it
-decides. The pause does not count as time that these checks took, but the time
-that the monitor runs does, so repeated pauses do not extend it without end.
+decides. Of each pause while these checks run at most one second counts as time
+that they took, so repeated pauses do not extend it without end.
 
 A time service may correct the system clock while a process starts. A monitor
 therefore reads the remaining budget from that clock once, when it starts, and

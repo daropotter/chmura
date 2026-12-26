@@ -69,8 +69,10 @@ type startupLimit struct {
 	wall     func(time.Time) time.Time
 
 	// grace is the time that late checks may take, and late what they took so
-	// far. Checks are late once the budget of the process is over.
+	// far. Checks are late once the budget of the process is over by both clocks.
+	// check is the longest time from one to the next.
 	grace, late time.Duration
+	check       time.Duration
 	budgetEnd   time.Time
 	seen        time.Time // when the monitor last showed that it runs
 }
@@ -97,7 +99,7 @@ func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time
 	recorded := processStartedAt.Round(0).Add(budget)
 	// The system clock may be behind the one that recorded the process start.
 	budgetEnd := monitoredFrom.Add(max(min(recorded.Sub(wall(monitoredFrom)), budget), 0))
-	limit := &startupLimit{deadline: budgetEnd, recorded: recorded, wall: wall, grace: grace, late: checkedLate, budgetEnd: budgetEnd, seen: monitoredFrom}
+	limit := &startupLimit{deadline: budgetEnd, recorded: recorded, wall: wall, grace: grace, late: checkedLate, check: check, budgetEnd: budgetEnd, seen: monitoredFrom}
 	limit.allowChecks(monitoredFrom)
 	return limit
 }
@@ -110,23 +112,24 @@ func (l *startupLimit) allowChecks(from time.Time) {
 }
 
 // observe records that the monitor runs. After a pause nobody knows what the
-// process did meanwhile, as when a monitor starts late. The pause does not count
-// as time that checks took, but the time around it does, so a monitor that is
-// paused again and again still decides.
+// process did meanwhile, as when a monitor starts late. Of a pause while checks
+// are late only one check counts, or a beat if that is shorter, so a monitor that
+// is paused again and again still decides.
 func (l *startupLimit) observe(at time.Time) {
 	watched := at.Sub(l.seen)
 	if watched <= 0 {
 		return
 	}
-	paused := watched > maxBeat
-	if paused {
-		watched = beat
-	}
-	l.late += max(min(watched, l.seen.Add(watched).Sub(l.budgetEnd)), 0)
-	l.seen = at
-	if paused {
+	lateFor := min(at.Sub(l.budgetEnd), l.wall(at).Sub(l.recorded))
+	if watched <= maxBeat {
+		l.late += max(min(watched, lateFor), 0)
+	} else {
+		if lateFor >= watched { // Checks were late before the pause.
+			l.late += min(beat, l.check)
+		}
 		l.allowChecks(at)
 	}
+	l.seen = at
 }
 
 // left is the time that remains at a moment, zero or less once it is over.
@@ -227,35 +230,32 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 		if err := contextError(ctx); err != nil {
 			return err
 		}
+		deadline := false
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-beats:
-			limit.observe(time.Now())
 		case <-results.ready:
-			limit.observe(time.Now())
-			if result, ok := results.take(); ok {
-				if err := apply(result); err != nil {
-					return err
-				}
-			}
 		case <-startup:
-			limit.observe(time.Now())
-			// Inspect the recorded outcome under the same lock as its timestamp.
-			// Notification delivery may lag completion across the deadline.
-			if result, ok := results.take(); ok {
-				if err := apply(result); err != nil {
-					return err
-				}
-			}
-			if state.EverReady {
-				continue
-			}
-			if left := limit.left(time.Now()); left > 0 {
-				timer.Reset(left)
-				continue
-			}
-			return failStartup()
+			deadline = true
 		}
+		// After a pause any of these may come first, so look for one before every
+		// decision.
+		limit.observe(time.Now())
+		// Inspect the recorded outcome under the same lock as its timestamp.
+		// Notification delivery may lag completion across the deadline.
+		if result, ok := results.take(); ok {
+			if err := apply(result); err != nil {
+				return err
+			}
+		}
+		if !deadline || state.EverReady {
+			continue
+		}
+		if left := limit.left(time.Now()); left > 0 {
+			timer.Reset(left)
+			continue
+		}
+		return failStartup()
 	}
 }

@@ -18,6 +18,12 @@ func TestLateChecksCountShortGapsAndForgetOldProcesses(t *testing.T) {
 		if spent := late.get(process); spent != 2*time.Second {
 			t.Fatalf("spent %s after a short gap, want 2s", spent)
 		}
+		// The agent retries after a second. A longer gap means that it was paused or
+		// that the runtime did not answer, so only the second counts.
+		time.Sleep(3 * time.Second)
+		if spent := late.get(process); spent != 2*time.Second {
+			t.Fatalf("spent %s after a gap of 4s, want 2s", spent)
+		}
 		// The runtime was out of reach for longer: the process keeps what is left.
 		time.Sleep(time.Minute)
 		if spent := late.get(process); spent != time.Second {

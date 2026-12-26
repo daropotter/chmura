@@ -54,3 +54,42 @@ func TestStartupLimitLeavesTimeForChecksAfterAPause(t *testing.T) {
 		})
 	}
 }
+
+func TestPauseBeforeChecksAreLateDoesNotUseTheirTime(t *testing.T) {
+	const second = time.Second
+	limits := func(interval, timeout, startup time.Duration) *manifest.Health {
+		return &manifest.Health{Check: &manifest.Probe{Interval: manifest.Duration(interval), Timeout: manifest.Duration(timeout)},
+			StartupTimeout: manifest.Duration(startup), Ready: manifest.ReadyRule{Successes: 1}}
+	}
+	for _, tc := range []struct {
+		name    string
+		config  *manifest.Health
+		setBack time.Duration // the correction of the system clock, a second after the start
+		paused  time.Duration // when the pause starts
+		resumed time.Duration
+		left    time.Duration // for checks after the pause
+	}{
+		// The failure cannot be recorded before 30s, so no check is late before.
+		{"clock set back", limits(second, 2*second, 20*second), 10 * second, 28 * second, 60 * second, 6 * second},
+		{"just before the deadline", limits(second/5, second/5, 4*second), 0, 3900 * time.Millisecond, 9 * second, 800 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			began := time.Now()
+			limit := newStartupLimit(began, began, 0, tc.config, func(at time.Time) time.Time {
+				if at.Sub(began) >= second {
+					return at.Round(0).Add(-tc.setBack)
+				}
+				return at.Round(0)
+			})
+			for at := time.Duration(0); at < tc.paused; {
+				at = min(at+beat, tc.paused)
+				limit.observe(began.Add(at))
+			}
+			at := began.Add(tc.resumed)
+			limit.observe(at)
+			if left := limit.left(at); left != tc.left {
+				t.Fatalf("%s left for checks after the pause, want %s", left, tc.left)
+			}
+		})
+	}
+}

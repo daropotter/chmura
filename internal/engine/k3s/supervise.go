@@ -46,9 +46,11 @@ type lateChecks struct {
 
 const (
 	// The owner monitors a process again after a second. Such a short gap counts
-	// as checked, or short watches would extend the time many times over. After a
-	// longer one nobody knows what the process did, so it does not count.
-	lateChecksGap = 5 * time.Second
+	// as checked, or short watches would extend the time many times over. In a
+	// longer one the owner was paused or the runtime did not answer, so only the
+	// second counts, and after more than lateChecksGap nothing.
+	lateChecksRetry = time.Second
+	lateChecksGap   = 5 * time.Second
 	// A process that was not monitored for this long has most likely ended.
 	lateChecksKept = time.Hour
 )
@@ -60,10 +62,14 @@ func (l *LateChecks) get(instance Instance) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	late, known := l.processes[instance]
-	if gap := time.Since(late.until); known && gap > 0 && gap <= lateChecksGap {
+	switch gap := time.Since(late.until); {
+	case !known || gap <= 0 || gap > lateChecksGap:
+		return late.spent
+	case gap > 2*lateChecksRetry:
+		return late.spent + lateChecksRetry
+	default:
 		return late.spent + gap
 	}
-	return late.spent
 }
 
 // set records the whole time that a process was checked so far.
