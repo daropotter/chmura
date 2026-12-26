@@ -29,6 +29,8 @@ func TestStartupDeadlineFollowsACorrectedClock(t *testing.T) {
 		// The process has not had its time yet, whatever the system clock says.
 		{"set forward", time.Hour, 0, 7 * time.Second, 0},
 		{"set forward, never works", time.Hour, 0, 0, timeout},
+		// The clock was behind the runtime's when the monitor started.
+		{"behind at first", time.Hour, -time.Hour, 0, timeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

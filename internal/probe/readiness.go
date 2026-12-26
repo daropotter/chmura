@@ -58,7 +58,7 @@ func MonitorReadinessWithHistory(ctx context.Context, processStartedAt time.Time
 // startupLimit decides when a process has missed its startup deadline.
 type startupLimit struct {
 	// deadline is a moment of the clock that timers use, so a correction of the
-	// system clock neither shortens nor prolongs the time to start.
+	// system clock does not shorten the time to start.
 	deadline time.Time
 	// recorded is the deadline that the failure is recorded with. It counts from
 	// the process start, which the runtime reads from the system clock. A failure
@@ -80,7 +80,8 @@ func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time
 		grace = (time.Duration(config.Ready.Successes) + 1) * check
 	}
 	recorded := processStartedAt.Round(0).Add(budget)
-	left := max(recorded.Sub(wall(monitoredFrom)), grace-checkedLate, 0)
+	// The system clock may be behind the one that recorded the process start.
+	left := max(min(recorded.Sub(wall(monitoredFrom)), budget), grace-checkedLate, 0)
 	return startupLimit{deadline: monitoredFrom.Add(left), recorded: recorded, wall: wall}
 }
 

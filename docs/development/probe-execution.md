@@ -131,11 +131,12 @@ process did meanwhile, so it checks the process before it decides. It gets the
 time of `ready.successes` checks and one more, each its `timeout` and `interval`,
 and never more than one `startup-timeout`. With the defaults that is 14 seconds.
 
-A time service may correct the system clock while a process starts. The monitor
-therefore measures the remaining budget with the monotonic clock, so a clock that
-is set forward does not shorten it. The failure is recorded with the system clock,
-as the process start is, so it is decided only when that clock has reached the
-deadline too. A clock that is set back delays the decision by as much.
+A time service may correct the system clock while a process starts. A monitor
+therefore reads the remaining budget from that clock once, when it starts, and
+then measures it with the monotonic clock, so setting the clock forward meanwhile
+does not shorten it. The failure is recorded with the system clock, as the
+process start is, so it is decided only when that clock has reached the deadline
+too. Setting the clock back can delay the decision by as much.
 
 The full success threshold must be reached before the startup deadline;
 completion at or after it does not grant first readiness. The deadline is
