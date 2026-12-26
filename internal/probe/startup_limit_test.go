@@ -29,6 +29,7 @@ func TestStartupLimitLeavesTimeForChecksAfterAPause(t *testing.T) {
 		{"paused early", 0, 0, []span{{2 * second, 5 * second}}, 20 * second, 0},
 		{"paused until shortly before the deadline", 0, 0, []span{{2 * second, 17 * second}}, 25 * second, 0},
 		{"paused across the deadline", 0, 0, []span{{10 * second, 90 * second}}, 106 * second, 0},
+		{"paused for 3s across the deadline", 0, 0, []span{{19 * second, 3 * second}}, 28 * second, 0},
 		{"started late", 60 * second, 0, []span{{4 * second, 0}}, 6 * second, 4 * second},
 		// Of a pause only the beat before it counts as checked.
 		{"started late and paused", 60 * second, 0, []span{{2 * second, 30 * second}, {second, 0}}, 35 * second, 4 * second},
@@ -55,7 +56,7 @@ func TestStartupLimitLeavesTimeForChecksAfterAPause(t *testing.T) {
 	}
 }
 
-func TestPauseBeforeChecksAreLateDoesNotUseTheirTime(t *testing.T) {
+func TestPauseUsesLittleTimeOfLateChecks(t *testing.T) {
 	const second = time.Second
 	limits := func(interval, timeout, startup time.Duration) *manifest.Health {
 		return &manifest.Health{Check: &manifest.Probe{Interval: manifest.Duration(interval), Timeout: manifest.Duration(timeout)},
@@ -64,18 +65,21 @@ func TestPauseBeforeChecksAreLateDoesNotUseTheirTime(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		config  *manifest.Health
+		age     time.Duration // of the process when the monitor starts
 		setBack time.Duration // the correction of the system clock, a second after the start
 		paused  time.Duration // when the pause starts
 		resumed time.Duration
 		left    time.Duration // for checks after the pause
 	}{
 		// The failure cannot be recorded before 30s, so no check is late before.
-		{"clock set back", limits(second, 2*second, 20*second), 10 * second, 28 * second, 60 * second, 6 * second},
-		{"just before the deadline", limits(second/5, second/5, 4*second), 0, 3900 * time.Millisecond, 9 * second, 800 * time.Millisecond},
+		{"clock set back", limits(second, 2*second, 20*second), 0, 10 * second, 28 * second, 60 * second, 6 * second},
+		{"just before the deadline", limits(second/5, second/5, 4*second), 0, 0, 3900 * time.Millisecond, 9 * second, 800 * time.Millisecond},
+		// The 100ms before the pause count, and one check of 400ms for the pause.
+		{"while short checks are late", limits(second/5, second/5, 4*second), 60 * second, 0, second / 10, 9 * second, 300 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			began := time.Now()
-			limit := newStartupLimit(began, began, 0, tc.config, func(at time.Time) time.Time {
+			limit := newStartupLimit(began.Add(-tc.age), began, 0, tc.config, func(at time.Time) time.Time {
 				if at.Sub(began) >= second {
 					return at.Round(0).Add(-tc.setBack)
 				}
