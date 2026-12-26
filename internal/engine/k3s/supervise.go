@@ -53,6 +53,12 @@ const (
 	lateChecksKept = time.Hour
 )
 
+// lateChecksFrom is the moment after which checks count as late. It carries the
+// monotonic clock of now, so a later correction of the system clock does not matter.
+func lateChecksFrom(processStartedAt, now time.Time, timeout time.Duration) time.Time {
+	return now.Add(min(max(processStartedAt.Add(timeout).Sub(now), 0), timeout))
+}
+
 func (l *LateChecks) get(instance Instance) time.Duration {
 	if l == nil {
 		return 0
@@ -172,10 +178,7 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			attempt := func(ctx context.Context, check manifest.Probe) error {
 				return s.Network.Run(ctx, target.Network, check)
 			}
-			lateFrom = target.ProcessStartedAt.Add(time.Duration(config.StartupTimeout))
-			if now := time.Now(); lateFrom.Before(now) {
-				lateFrom = now
-			}
+			lateFrom = lateChecksFrom(target.ProcessStartedAt, time.Now(), time.Duration(config.StartupTimeout))
 			checkedLate = s.Late.get(request.Instance)
 			workers.Add(2)
 			go func() {

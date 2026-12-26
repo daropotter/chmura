@@ -52,26 +52,42 @@ func MonitorReadinessWithHistory(ctx context.Context, processStartedAt time.Time
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness)) error {
 	notifications := make(chan struct{})
 	return monitorReadiness(ctx, processStartedAt, health, history, attempt, onChange,
-		&completion{notify: notifications, ready: notifications})
+		&completion{notify: notifications, ready: notifications, wall: systemClock})
 }
 
-// startupDeadline is the end of the startup budget, which counts from the process
-// start. A monitor that starts late, for example after its agent was restarted,
-// did not see what the process did meanwhile. It therefore gets at least the time
-// that the required successful checks and one failed check may take, but never more
+// startupLimit decides when a process has missed its startup deadline.
+type startupLimit struct {
+	// deadline is a moment of the clock that timers use, so a correction of the
+	// system clock does not shorten the time to start.
+	deadline time.Time
+	// recorded is the deadline that the failure is recorded with. It counts from
+	// the process start, which the runtime reads from the system clock. A failure
+	// cannot be proven before that clock reaches it.
+	recorded time.Time
+	wall     func(time.Time) time.Time
+}
+
+// newStartupLimit ends the startup budget, which counts from the process start.
+// A monitor that starts late, for example after its agent was restarted, did not
+// see what the process did meanwhile. It therefore gets at least the time that
+// the required successful checks and one failed check may take, but never more
 // than a new budget. Earlier monitors may have used a part of that time.
-func startupDeadline(processStartedAt, monitoredFrom time.Time, checkedLate time.Duration, config *manifest.Health) time.Time {
+func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time.Duration, config *manifest.Health, wall func(time.Time) time.Time) startupLimit {
 	budget := time.Duration(config.StartupTimeout)
 	check := time.Duration(config.Check.Timeout) + time.Duration(config.Check.Interval)
 	grace := budget
 	if check > 0 && time.Duration(config.Ready.Successes) < budget/check {
 		grace = (time.Duration(config.Ready.Successes) + 1) * check
 	}
-	deadline, earliest := processStartedAt.Add(budget), monitoredFrom.Add(max(grace-checkedLate, 0))
-	if deadline.Before(earliest) {
-		return earliest
-	}
-	return deadline
+	recorded := processStartedAt.Round(0).Add(budget)
+	// The system clock may be behind the one that recorded the process start.
+	left := max(min(recorded.Sub(wall(monitoredFrom)), budget), grace-checkedLate, 0)
+	return startupLimit{deadline: monitoredFrom.Add(left), recorded: recorded, wall: wall}
+}
+
+// left is the time that remains at a moment, zero or less once it is over.
+func (l startupLimit) left(at time.Time) time.Duration {
+	return max(l.deadline.Sub(at), l.recorded.Sub(l.wall(at)))
 }
 
 func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health, history History,
@@ -86,7 +102,7 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	if config.StartupTimeout <= 0 || config.Check.Interval <= 0 || config.Check.Timeout <= 0 || config.Ready.Successes <= 0 || config.Ready.UnreadyFailures <= 0 {
 		return errors.New("readiness timings and thresholds must be positive")
 	}
-	deadline := startupDeadline(processStartedAt, time.Now(), history.CheckedLate, config)
+	limit := newStartupLimit(processStartedAt, time.Now(), history.CheckedLate, config, results.wall)
 	state := Readiness{EverReady: history.EverReady}
 	failStartup := func() error {
 		if err := contextError(ctx); err != nil {
@@ -111,7 +127,7 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 		}, func(err error) (time.Time, error) { return results.publish(workerCtx, err) })
 	}()
 	defer func() { cancel(); <-done }()
-	timer := time.NewTimer(time.Until(deadline))
+	timer := time.NewTimer(limit.left(time.Now()))
 	defer timer.Stop()
 	startup := timer.C
 	if state.EverReady {
@@ -120,7 +136,7 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	}
 	var successes, failures manifest.Threshold
 	apply := func(result Result) error {
-		if !state.EverReady && !result.FinishedAt.Before(deadline) {
+		if !state.EverReady && limit.left(result.FinishedAt) <= 0 {
 			return failStartup()
 		}
 		previous := state
@@ -169,9 +185,14 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 					return err
 				}
 			}
-			if !state.EverReady {
-				return failStartup()
+			if state.EverReady {
+				continue
 			}
+			if left := limit.left(time.Now()); left > 0 {
+				timer.Reset(left)
+				continue
+			}
+			return failStartup()
 		}
 	}
 }

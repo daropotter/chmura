@@ -442,5 +442,5 @@ process that worked. The same happened after a gap in access to the k3s API.
   because nobody knows what it did. The memory does not survive the agent:
   every restart allows the time again, and an agent that is restarted more often
   than that does not decide.
-- An agent that is itself paused across the deadline, for example with its virtual
-  machine, still decides by the clock.
+- An agent whose own process is paused across the deadline still decides by the
+  clock.
