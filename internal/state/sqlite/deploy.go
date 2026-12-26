@@ -38,7 +38,8 @@ func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.Operati
 const deployFailureResult = `(SELECT u.result FROM operation_updates u
 	WHERE o.status IN ('failed', 'canceled') AND u.operation_id = o.id AND u.status = o.status
 	AND u.expected_version = o.version - 1
-	AND (u.key_hash = '` + deploySupersededKey + `' OR u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
+	AND (u.key_hash = '` + deploySupersededKey + `' OR u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployReadinessTimeoutPrefix + `*'
+		OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
 
 func deployFailureCause(result []byte) string {
 	var failure struct {
@@ -49,7 +50,7 @@ func deployFailureCause(result []byte) string {
 	}
 	switch failure.Cause {
 	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan), string(state.DeployAgentNodeRequired),
-		string(state.ProcessStartupTimeout), string(state.ProcessExited), string(state.InstanceLost), state.DeploySuperseded:
+		string(state.ProcessStartupTimeout), string(state.ProcessExited), string(state.InstanceLost), state.DeploySuperseded, state.DeployReadinessTimeout:
 		return failure.Cause
 	default:
 		return ""

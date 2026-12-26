@@ -112,9 +112,9 @@ belongs to operation progress and increases on each recorded transition. The
 response carries `Cache-Control: no-store`. The lookup reads current progress
 of an atomically accepted deploy or cluster apply, including after a later
 request advances the desired revision. A verified failed deploy includes `failure-cause`
-when recorded by deploy preflight or startup completion. Known causes are
-`image-digest-required`, `unsupported-plan`, `agent-node-required`,
-`startup-timeout`, `runtime-exit`, and `instance-lost`. Deploy preflight can fail a
+when recorded by deploy preflight, startup completion or the readiness deadline.
+Known causes are `image-digest-required`, `unsupported-plan`, `agent-node-required`,
+`startup-timeout`, `runtime-exit`, `instance-lost`, and `readiness-timeout`. Deploy preflight can fail a
 pending operation, or a running one that has no admitted generation yet. Accepting a newer deploy of the project cancels the ones that
 are still open in the same transaction, with the cause `superseded`. Intent, raw terminal results, and internal operations remain
 private.

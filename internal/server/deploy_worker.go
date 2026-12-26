@@ -24,6 +24,7 @@ type DeployWorkerStore interface {
 	GetRevision(context.Context, string, string, string) (state.Revision, error)
 	ListCurrentGenerations(context.Context, string) ([]state.Generation, error)
 	FailPendingDeploy(context.Context, state.DeployPreflightFailure) (state.Operation, bool, error)
+	FailUnreadyDeploy(context.Context, state.UnreadyDeploy) (state.Operation, bool, error)
 	AssignGeneration(context.Context, state.AssignGenerationRequest) (state.NodeAssignment, bool, error)
 	ListRestartCandidates(context.Context, string) ([]state.RestartCandidate, error)
 	RestartAssigned(context.Context, state.RestartAssignedRequest) (state.NodeAssignment, error)
@@ -45,9 +46,10 @@ type DeployWorker struct {
 	AgentNodeID string
 }
 
-// Run repeats dispatch passes at the configured interval. Report receives
-// pass errors, including recoverable runtime discovery errors. Cancellation
-// stops the active owner and waits for it to return.
+// Run repeats dispatch passes at the configured interval, and ends the deploys of
+// a node's agent that do not become ready in time. Report receives pass errors,
+// including recoverable runtime discovery errors. Cancellation stops the active
+// owner and waits for it to return.
 func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report func(error)) error {
 	if err := w.validate(); err != nil {
 		return err
@@ -55,8 +57,9 @@ func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report fu
 	if interval <= 0 || report == nil {
 		return errors.New("deploy worker loop requires a positive interval and error reporter")
 	}
+	clock := &readinessClock{interval: interval}
 	for ctx.Err() == nil {
-		if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		if err := w.pass(ctx, clock); err != nil && ctx.Err() == nil {
 			report(err)
 		}
 		timer := time.NewTimer(interval)
@@ -71,8 +74,12 @@ func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report fu
 
 // RunOnce tries each eligible operation once and then restarts the failed
 // applications that are due. A failed operation does not block other projects
-// in the same pass.
+// in the same pass. Only Run knows how long a deploy has been running.
 func (w DeployWorker) RunOnce(ctx context.Context) error {
+	return w.pass(ctx, &readinessClock{})
+}
+
+func (w DeployWorker) pass(ctx context.Context, clock *readinessClock) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -83,10 +90,18 @@ func (w DeployWorker) RunOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	clock.observe(time.Now(), items)
 	var failures []error
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		ended, err := w.endOverdue(ctx, item, clock.elapsed(item))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("deploy %s: %w", item.Selection.OperationID, err))
+		}
+		if ended {
+			continue
 		}
 		if err := w.dispatch(ctx, item); err != nil {
 			failures = append(failures, fmt.Errorf("deploy %s: %w", item.Selection.OperationID, err))
@@ -157,6 +172,11 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 	return err
 }
 
+// waitsForNodeError is a deploy that only the agent of another node can finish.
+type waitsForNodeError string
+
+func (e waitsForNodeError) Error() string { return string(e) }
+
 // checkNode reports an admitted deploy that this worker cannot finish, because the
 // configuration does not name its node. The node's agent finishes it. A server
 // without a node takes over a project's first deploy, but it cannot retire the
@@ -183,9 +203,9 @@ func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) erro
 		}
 	}
 	if item.NodeID == "" {
-		return errors.New("the update has no node; set agent-node-id")
+		return waitsForNodeError("the update has no node; set agent-node-id")
 	}
-	return fmt.Errorf("the deploy waits for the agent of node %s", item.NodeID)
+	return waitsForNodeError("the deploy waits for the agent of node " + item.NodeID)
 }
 
 // execute runs the deploy here, or hands it to the configured agent. Both are

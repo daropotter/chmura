@@ -253,7 +253,8 @@ have that node's agent run the project's deployments. The server then only
 starts each deployment, records its generation, and
 [assigns it to the node](cluster-state.md#assigned-work). It does not run the
 work itself, so a deployment waits until the agent is connected with
-`--kubeconfig`. The node must be enrolled in the project's cluster, and the
+`--kubeconfig`, but no longer than its
+[readiness deadline](cluster-state.md#readiness-deadline-of-a-deploy). The node must be enrolled in the project's cluster, and the
 server needs `--agent-listen`. The agent's kubeconfig must allow creating, reading,
 watching, patching and deleting Pods in the namespace. Without permission to patch
 them everything works, except that a version that missed its `startup-timeout` is

@@ -17,6 +17,8 @@ import (
 // maxReportField bounds the opaque engine data one report may store.
 const maxReportField = 64 << 10
 
+const agentCompletionKey = "agent-complete-v1"
+
 type assignmentReportStore interface {
 	GetNodeAssignment(context.Context, string, int64) (state.NodeAssignment, error)
 	Get(context.Context, string, string) (state.Operation, error)
@@ -104,7 +106,7 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 	if _, _, err := store.RecordDeployProcess(ctx, selection, observation); err != nil {
 		return err
 	}
-	completion := state.DeployCompletion{Selection: selection, OperationVersion: operation.Version, IdempotencyKey: "agent-complete-v1"}
+	completion := state.DeployCompletion{Selection: selection, OperationVersion: operation.Version, IdempotencyKey: agentCompletionKey}
 	switch {
 	case facts.everReady:
 		observation.IdempotencyKey, observation.EverReady = "agent-first-readiness-v1", true

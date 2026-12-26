@@ -29,6 +29,7 @@ func (s *Store) StartDeploy(ctx context.Context, request state.DeployStart) (sta
 const (
 	deployStartKeyPrefix         = "deploy-start:"
 	deployPreflightFailurePrefix = "deploy-preflight-failure:"
+	deployReadinessTimeoutPrefix = "deploy-readiness-timeout:"
 )
 
 // FailPendingDeploy records a verified preflight failure for a current deploy
@@ -52,6 +53,26 @@ func (s *Store) FailPendingDeploy(ctx context.Context, request state.DeployPrefl
 		Scope: request.Selection.ProjectID, OperationID: request.Selection.OperationID, IdempotencyKey: request.IdempotencyKey,
 		ExpectedVersion: request.OperationVersion, Status: state.OperationFailed, Result: result,
 	}, pendingDeployUpdate{spaceID: request.SpaceID, selection: request.Selection, keyPrefix: deployPreflightFailurePrefix})
+}
+
+// FailUnreadyDeploy records that a current running deploy did not become ready in
+// time. It conflicts if readiness was ever recorded. The version must then stop,
+// so later facts about it conflict. Exact retries recover the failed result even
+// after supersession.
+func (s *Store) FailUnreadyDeploy(ctx context.Context, request state.UnreadyDeploy) (state.Operation, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return state.Operation{}, false, err
+	}
+	result, err := json.Marshal(struct {
+		Cause string `json:"cause"`
+	}{Cause: state.DeployReadinessTimeout})
+	if err != nil {
+		return state.Operation{}, false, fmt.Errorf("encode unready deploy result: %w", err)
+	}
+	return s.updatePendingDeploy(ctx, state.OperationUpdate{
+		Scope: request.Selection.ProjectID, OperationID: request.Selection.OperationID, IdempotencyKey: request.IdempotencyKey,
+		ExpectedVersion: request.OperationVersion, Status: state.OperationFailed, Result: result,
+	}, pendingDeployUpdate{spaceID: request.SpaceID, selection: request.Selection, keyPrefix: deployReadinessTimeoutPrefix})
 }
 
 type pendingDeployUpdate struct {
