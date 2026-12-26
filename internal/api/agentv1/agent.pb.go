@@ -22,6 +22,88 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// StartProblemCause is what the node proved about an instance that does not start.
+type StartProblemCause int32
+
+const (
+	// The agent has not found out yet, for example after a restart. What was reported
+	// before still holds.
+	StartProblemCause_START_PROBLEM_CAUSE_UNSPECIFIED StartProblemCause = 0
+	// The registry has no such image or digest.
+	StartProblemCause_START_PROBLEM_CAUSE_IMAGE_NOT_FOUND StartProblemCause = 1
+	// The registry refused the image, which does not exist or needs credentials.
+	StartProblemCause_START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED StartProblemCause = 2
+	// The image has no variant for the node's operating system and CPU.
+	StartProblemCause_START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH StartProblemCause = 3
+	// The node got no connection to the registry.
+	StartProblemCause_START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE StartProblemCause = 4
+	// The registry refuses more downloads for now.
+	StartProblemCause_START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED StartProblemCause = 5
+	// The node could not get the image for any other reason.
+	StartProblemCause_START_PROBLEM_CAUSE_IMAGE_PULL_FAILED StartProblemCause = 6
+	// The node has no room for the instance.
+	StartProblemCause_START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY StartProblemCause = 7
+	// The node refused the instance for another reason.
+	StartProblemCause_START_PROBLEM_CAUSE_NODE_REJECTED StartProblemCause = 8
+	// The node could not create a container from the image.
+	StartProblemCause_START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED StartProblemCause = 9
+)
+
+// Enum value maps for StartProblemCause.
+var (
+	StartProblemCause_name = map[int32]string{
+		0: "START_PROBLEM_CAUSE_UNSPECIFIED",
+		1: "START_PROBLEM_CAUSE_IMAGE_NOT_FOUND",
+		2: "START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED",
+		3: "START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH",
+		4: "START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE",
+		5: "START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED",
+		6: "START_PROBLEM_CAUSE_IMAGE_PULL_FAILED",
+		7: "START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY",
+		8: "START_PROBLEM_CAUSE_NODE_REJECTED",
+		9: "START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED",
+	}
+	StartProblemCause_value = map[string]int32{
+		"START_PROBLEM_CAUSE_UNSPECIFIED":             0,
+		"START_PROBLEM_CAUSE_IMAGE_NOT_FOUND":         1,
+		"START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED":     2,
+		"START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH": 3,
+		"START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE":    4,
+		"START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED":   5,
+		"START_PROBLEM_CAUSE_IMAGE_PULL_FAILED":       6,
+		"START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY":   7,
+		"START_PROBLEM_CAUSE_NODE_REJECTED":           8,
+		"START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED":   9,
+	}
+)
+
+func (x StartProblemCause) Enum() *StartProblemCause {
+	p := new(StartProblemCause)
+	*p = x
+	return p
+}
+
+func (x StartProblemCause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StartProblemCause) Descriptor() protoreflect.EnumDescriptor {
+	return file_chmura_agent_v1_agent_proto_enumTypes[0].Descriptor()
+}
+
+func (StartProblemCause) Type() protoreflect.EnumType {
+	return &file_chmura_agent_v1_agent_proto_enumTypes[0]
+}
+
+func (x StartProblemCause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StartProblemCause.Descriptor instead.
+func (StartProblemCause) EnumDescriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
+
 // ProcessFailureCause tells how a process failed after it had been ready.
 type ProcessFailureCause int32
 
@@ -62,11 +144,11 @@ func (x ProcessFailureCause) String() string {
 }
 
 func (ProcessFailureCause) Descriptor() protoreflect.EnumDescriptor {
-	return file_chmura_agent_v1_agent_proto_enumTypes[0].Descriptor()
+	return file_chmura_agent_v1_agent_proto_enumTypes[1].Descriptor()
 }
 
 func (ProcessFailureCause) Type() protoreflect.EnumType {
-	return &file_chmura_agent_v1_agent_proto_enumTypes[0]
+	return &file_chmura_agent_v1_agent_proto_enumTypes[1]
 }
 
 func (x ProcessFailureCause) Number() protoreflect.EnumNumber {
@@ -75,7 +157,7 @@ func (x ProcessFailureCause) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProcessFailureCause.Descriptor instead.
 func (ProcessFailureCause) EnumDescriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{1}
 }
 
 // StartupFailureCause tells how a process failed to start.
@@ -118,11 +200,11 @@ func (x StartupFailureCause) String() string {
 }
 
 func (StartupFailureCause) Descriptor() protoreflect.EnumDescriptor {
-	return file_chmura_agent_v1_agent_proto_enumTypes[1].Descriptor()
+	return file_chmura_agent_v1_agent_proto_enumTypes[2].Descriptor()
 }
 
 func (StartupFailureCause) Type() protoreflect.EnumType {
-	return &file_chmura_agent_v1_agent_proto_enumTypes[1]
+	return &file_chmura_agent_v1_agent_proto_enumTypes[2]
 }
 
 func (x StartupFailureCause) Number() protoreflect.EnumNumber {
@@ -131,7 +213,7 @@ func (x StartupFailureCause) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StartupFailureCause.Descriptor instead.
 func (StartupFailureCause) EnumDescriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 // HandshakeRequest carries facts the agent reports about itself.
@@ -448,9 +530,13 @@ func (*SessionResponse_DesiredState) isSessionResponse_Message() {}
 
 func (*SessionResponse_AssignmentReportResult) isSessionResponse_Message() {}
 
-// Heartbeat is sent by the agent at a regular interval.
+// Heartbeat is sent by the agent at a regular interval, and also when its start
+// problems change.
 type Heartbeat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every current assignment whose instance is held before its process starts, or
+	// may be. The list is complete, so it replaces the one of the earlier heartbeat.
+	StartProblems []*StartProblem `protobuf:"bytes,1,rep,name=start_problems,json=startProblems,proto3" json:"start_problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -485,6 +571,68 @@ func (*Heartbeat) Descriptor() ([]byte, []int) {
 	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{4}
 }
 
+func (x *Heartbeat) GetStartProblems() []*StartProblem {
+	if x != nil {
+		return x.StartProblems
+	}
+	return nil
+}
+
+// StartProblem tells what holds the instance of one assignment. The agent keeps
+// trying, so it is no failure.
+type StartProblem struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The assignment's version in the node's desired state.
+	Version       int64             `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	Cause         StartProblemCause `protobuf:"varint,2,opt,name=cause,proto3,enum=chmura.agent.v1.StartProblemCause" json:"cause,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartProblem) Reset() {
+	*x = StartProblem{}
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartProblem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartProblem) ProtoMessage() {}
+
+func (x *StartProblem) ProtoReflect() protoreflect.Message {
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartProblem.ProtoReflect.Descriptor instead.
+func (*StartProblem) Descriptor() ([]byte, []int) {
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *StartProblem) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *StartProblem) GetCause() StartProblemCause {
+	if x != nil {
+		return x.Cause
+	}
+	return StartProblemCause_START_PROBLEM_CAUSE_UNSPECIFIED
+}
+
 // HeartbeatAck confirms that the server received a heartbeat.
 type HeartbeatAck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -494,7 +642,7 @@ type HeartbeatAck struct {
 
 func (x *HeartbeatAck) Reset() {
 	*x = HeartbeatAck{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +654,7 @@ func (x *HeartbeatAck) String() string {
 func (*HeartbeatAck) ProtoMessage() {}
 
 func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +667,7 @@ func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatAck.ProtoReflect.Descriptor instead.
 func (*HeartbeatAck) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{5}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{6}
 }
 
 // DesiredState is the complete set of work the node must run. The server sends
@@ -539,7 +687,7 @@ type DesiredState struct {
 
 func (x *DesiredState) Reset() {
 	*x = DesiredState{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -551,7 +699,7 @@ func (x *DesiredState) String() string {
 func (*DesiredState) ProtoMessage() {}
 
 func (x *DesiredState) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -564,7 +712,7 @@ func (x *DesiredState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DesiredState.ProtoReflect.Descriptor instead.
 func (*DesiredState) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{6}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DesiredState) GetAssignments() []*Assignment {
@@ -595,7 +743,7 @@ type RetirementReport struct {
 
 func (x *RetirementReport) Reset() {
 	*x = RetirementReport{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +755,7 @@ func (x *RetirementReport) String() string {
 func (*RetirementReport) ProtoMessage() {}
 
 func (x *RetirementReport) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +768,7 @@ func (x *RetirementReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetirementReport.ProtoReflect.Descriptor instead.
 func (*RetirementReport) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{7}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RetirementReport) GetVersion() int64 {
@@ -664,7 +812,7 @@ type Assignment struct {
 
 func (x *Assignment) Reset() {
 	*x = Assignment{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +824,7 @@ func (x *Assignment) String() string {
 func (*Assignment) ProtoMessage() {}
 
 func (x *Assignment) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +837,7 @@ func (x *Assignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Assignment.ProtoReflect.Descriptor instead.
 func (*Assignment) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Assignment) GetVersion() int64 {
@@ -764,7 +912,7 @@ type RecordedProcess struct {
 
 func (x *RecordedProcess) Reset() {
 	*x = RecordedProcess{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -776,7 +924,7 @@ func (x *RecordedProcess) String() string {
 func (*RecordedProcess) ProtoMessage() {}
 
 func (x *RecordedProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -789,7 +937,7 @@ func (x *RecordedProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordedProcess.ProtoReflect.Descriptor instead.
 func (*RecordedProcess) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RecordedProcess) GetIdentity() []byte {
@@ -842,7 +990,7 @@ type AssignmentReport struct {
 
 func (x *AssignmentReport) Reset() {
 	*x = AssignmentReport{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -854,7 +1002,7 @@ func (x *AssignmentReport) String() string {
 func (*AssignmentReport) ProtoMessage() {}
 
 func (x *AssignmentReport) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -867,7 +1015,7 @@ func (x *AssignmentReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentReport.ProtoReflect.Descriptor instead.
 func (*AssignmentReport) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AssignmentReport) GetVersion() int64 {
@@ -926,7 +1074,7 @@ type ProcessFailure struct {
 
 func (x *ProcessFailure) Reset() {
 	*x = ProcessFailure{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -938,7 +1086,7 @@ func (x *ProcessFailure) String() string {
 func (*ProcessFailure) ProtoMessage() {}
 
 func (x *ProcessFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -951,7 +1099,7 @@ func (x *ProcessFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessFailure.ProtoReflect.Descriptor instead.
 func (*ProcessFailure) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ProcessFailure) GetCause() ProcessFailureCause {
@@ -988,7 +1136,7 @@ type StartupFailure struct {
 
 func (x *StartupFailure) Reset() {
 	*x = StartupFailure{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1000,7 +1148,7 @@ func (x *StartupFailure) String() string {
 func (*StartupFailure) ProtoMessage() {}
 
 func (x *StartupFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1013,7 +1161,7 @@ func (x *StartupFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupFailure.ProtoReflect.Descriptor instead.
 func (*StartupFailure) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StartupFailure) GetCause() StartupFailureCause {
@@ -1051,7 +1199,7 @@ type AssignmentReportResult struct {
 
 func (x *AssignmentReportResult) Reset() {
 	*x = AssignmentReportResult{}
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1063,7 +1211,7 @@ func (x *AssignmentReportResult) String() string {
 func (*AssignmentReportResult) ProtoMessage() {}
 
 func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
-	mi := &file_chmura_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_chmura_agent_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1076,7 +1224,7 @@ func (x *AssignmentReportResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentReportResult.ProtoReflect.Descriptor instead.
 func (*AssignmentReportResult) Descriptor() ([]byte, []int) {
-	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_chmura_agent_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AssignmentReportResult) GetVersion() int64 {
@@ -1114,8 +1262,12 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\rheartbeat_ack\x18\x01 \x01(\v2\x1d.chmura.agent.v1.HeartbeatAckH\x00R\fheartbeatAck\x12D\n" +
 	"\rdesired_state\x18\x02 \x01(\v2\x1d.chmura.agent.v1.DesiredStateH\x00R\fdesiredState\x12c\n" +
 	"\x18assignment_report_result\x18\x03 \x01(\v2'.chmura.agent.v1.AssignmentReportResultH\x00R\x16assignmentReportResultB\t\n" +
-	"\amessage\"\v\n" +
-	"\tHeartbeat\"\x0e\n" +
+	"\amessage\"Q\n" +
+	"\tHeartbeat\x12D\n" +
+	"\x0estart_problems\x18\x01 \x03(\v2\x1d.chmura.agent.v1.StartProblemR\rstartProblems\"b\n" +
+	"\fStartProblem\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\x128\n" +
+	"\x05cause\x18\x02 \x01(\x0e2\".chmura.agent.v1.StartProblemCauseR\x05cause\"\x0e\n" +
 	"\fHeartbeatAck\"\x8c\x01\n" +
 	"\fDesiredState\x12=\n" +
 	"\vassignments\x18\x01 \x03(\v2\x1b.chmura.agent.v1.AssignmentR\vassignments\x12=\n" +
@@ -1162,7 +1314,18 @@ const file_chmura_agent_v1_agent_proto_rawDesc = "" +
 	"\bevidence\x18\x03 \x01(\fR\bevidence\"N\n" +
 	"\x16AssignmentReportResult\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x12\x1a\n" +
-	"\brecorded\x18\x02 \x01(\bR\brecorded*\xb2\x01\n" +
+	"\brecorded\x18\x02 \x01(\bR\brecorded*\xcc\x03\n" +
+	"\x11StartProblemCause\x12#\n" +
+	"\x1fSTART_PROBLEM_CAUSE_UNSPECIFIED\x10\x00\x12'\n" +
+	"#START_PROBLEM_CAUSE_IMAGE_NOT_FOUND\x10\x01\x12+\n" +
+	"'START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED\x10\x02\x12/\n" +
+	"+START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH\x10\x03\x12,\n" +
+	"(START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE\x10\x04\x12-\n" +
+	")START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED\x10\x05\x12)\n" +
+	"%START_PROBLEM_CAUSE_IMAGE_PULL_FAILED\x10\x06\x12-\n" +
+	")START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY\x10\a\x12%\n" +
+	"!START_PROBLEM_CAUSE_NODE_REJECTED\x10\b\x12-\n" +
+	")START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED\x10\t*\xb2\x01\n" +
 	"\x13ProcessFailureCause\x12%\n" +
 	"!PROCESS_FAILURE_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"PROCESS_FAILURE_CAUSE_RUNTIME_EXIT\x10\x01\x12#\n" +
@@ -1189,54 +1352,58 @@ func file_chmura_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_chmura_agent_v1_agent_proto_rawDescData
 }
 
-var file_chmura_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_chmura_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_chmura_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_chmura_agent_v1_agent_proto_goTypes = []any{
-	(ProcessFailureCause)(0),       // 0: chmura.agent.v1.ProcessFailureCause
-	(StartupFailureCause)(0),       // 1: chmura.agent.v1.StartupFailureCause
-	(*HandshakeRequest)(nil),       // 2: chmura.agent.v1.HandshakeRequest
-	(*HandshakeResponse)(nil),      // 3: chmura.agent.v1.HandshakeResponse
-	(*SessionRequest)(nil),         // 4: chmura.agent.v1.SessionRequest
-	(*SessionResponse)(nil),        // 5: chmura.agent.v1.SessionResponse
-	(*Heartbeat)(nil),              // 6: chmura.agent.v1.Heartbeat
-	(*HeartbeatAck)(nil),           // 7: chmura.agent.v1.HeartbeatAck
-	(*DesiredState)(nil),           // 8: chmura.agent.v1.DesiredState
-	(*RetirementReport)(nil),       // 9: chmura.agent.v1.RetirementReport
-	(*Assignment)(nil),             // 10: chmura.agent.v1.Assignment
-	(*RecordedProcess)(nil),        // 11: chmura.agent.v1.RecordedProcess
-	(*AssignmentReport)(nil),       // 12: chmura.agent.v1.AssignmentReport
-	(*ProcessFailure)(nil),         // 13: chmura.agent.v1.ProcessFailure
-	(*StartupFailure)(nil),         // 14: chmura.agent.v1.StartupFailure
-	(*AssignmentReportResult)(nil), // 15: chmura.agent.v1.AssignmentReportResult
-	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
+	(StartProblemCause)(0),         // 0: chmura.agent.v1.StartProblemCause
+	(ProcessFailureCause)(0),       // 1: chmura.agent.v1.ProcessFailureCause
+	(StartupFailureCause)(0),       // 2: chmura.agent.v1.StartupFailureCause
+	(*HandshakeRequest)(nil),       // 3: chmura.agent.v1.HandshakeRequest
+	(*HandshakeResponse)(nil),      // 4: chmura.agent.v1.HandshakeResponse
+	(*SessionRequest)(nil),         // 5: chmura.agent.v1.SessionRequest
+	(*SessionResponse)(nil),        // 6: chmura.agent.v1.SessionResponse
+	(*Heartbeat)(nil),              // 7: chmura.agent.v1.Heartbeat
+	(*StartProblem)(nil),           // 8: chmura.agent.v1.StartProblem
+	(*HeartbeatAck)(nil),           // 9: chmura.agent.v1.HeartbeatAck
+	(*DesiredState)(nil),           // 10: chmura.agent.v1.DesiredState
+	(*RetirementReport)(nil),       // 11: chmura.agent.v1.RetirementReport
+	(*Assignment)(nil),             // 12: chmura.agent.v1.Assignment
+	(*RecordedProcess)(nil),        // 13: chmura.agent.v1.RecordedProcess
+	(*AssignmentReport)(nil),       // 14: chmura.agent.v1.AssignmentReport
+	(*ProcessFailure)(nil),         // 15: chmura.agent.v1.ProcessFailure
+	(*StartupFailure)(nil),         // 16: chmura.agent.v1.StartupFailure
+	(*AssignmentReportResult)(nil), // 17: chmura.agent.v1.AssignmentReportResult
+	(*timestamppb.Timestamp)(nil),  // 18: google.protobuf.Timestamp
 }
 var file_chmura_agent_v1_agent_proto_depIdxs = []int32{
-	6,  // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
-	12, // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
-	9,  // 2: chmura.agent.v1.SessionRequest.retirement_report:type_name -> chmura.agent.v1.RetirementReport
-	7,  // 3: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
-	8,  // 4: chmura.agent.v1.SessionResponse.desired_state:type_name -> chmura.agent.v1.DesiredState
-	15, // 5: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
-	10, // 6: chmura.agent.v1.DesiredState.assignments:type_name -> chmura.agent.v1.Assignment
-	10, // 7: chmura.agent.v1.DesiredState.retirements:type_name -> chmura.agent.v1.Assignment
-	11, // 8: chmura.agent.v1.Assignment.recorded_process:type_name -> chmura.agent.v1.RecordedProcess
-	16, // 9: chmura.agent.v1.RecordedProcess.started_at:type_name -> google.protobuf.Timestamp
-	16, // 10: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
-	14, // 11: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
-	13, // 12: chmura.agent.v1.AssignmentReport.process_failure:type_name -> chmura.agent.v1.ProcessFailure
-	0,  // 13: chmura.agent.v1.ProcessFailure.cause:type_name -> chmura.agent.v1.ProcessFailureCause
-	16, // 14: chmura.agent.v1.ProcessFailure.occurred_at:type_name -> google.protobuf.Timestamp
-	1,  // 15: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
-	16, // 16: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
-	2,  // 17: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
-	4,  // 18: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
-	3,  // 19: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
-	5,  // 20: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
-	19, // [19:21] is the sub-list for method output_type
-	17, // [17:19] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	7,  // 0: chmura.agent.v1.SessionRequest.heartbeat:type_name -> chmura.agent.v1.Heartbeat
+	14, // 1: chmura.agent.v1.SessionRequest.assignment_report:type_name -> chmura.agent.v1.AssignmentReport
+	11, // 2: chmura.agent.v1.SessionRequest.retirement_report:type_name -> chmura.agent.v1.RetirementReport
+	9,  // 3: chmura.agent.v1.SessionResponse.heartbeat_ack:type_name -> chmura.agent.v1.HeartbeatAck
+	10, // 4: chmura.agent.v1.SessionResponse.desired_state:type_name -> chmura.agent.v1.DesiredState
+	17, // 5: chmura.agent.v1.SessionResponse.assignment_report_result:type_name -> chmura.agent.v1.AssignmentReportResult
+	8,  // 6: chmura.agent.v1.Heartbeat.start_problems:type_name -> chmura.agent.v1.StartProblem
+	0,  // 7: chmura.agent.v1.StartProblem.cause:type_name -> chmura.agent.v1.StartProblemCause
+	12, // 8: chmura.agent.v1.DesiredState.assignments:type_name -> chmura.agent.v1.Assignment
+	12, // 9: chmura.agent.v1.DesiredState.retirements:type_name -> chmura.agent.v1.Assignment
+	13, // 10: chmura.agent.v1.Assignment.recorded_process:type_name -> chmura.agent.v1.RecordedProcess
+	18, // 11: chmura.agent.v1.RecordedProcess.started_at:type_name -> google.protobuf.Timestamp
+	18, // 12: chmura.agent.v1.AssignmentReport.started_at:type_name -> google.protobuf.Timestamp
+	16, // 13: chmura.agent.v1.AssignmentReport.startup_failure:type_name -> chmura.agent.v1.StartupFailure
+	15, // 14: chmura.agent.v1.AssignmentReport.process_failure:type_name -> chmura.agent.v1.ProcessFailure
+	1,  // 15: chmura.agent.v1.ProcessFailure.cause:type_name -> chmura.agent.v1.ProcessFailureCause
+	18, // 16: chmura.agent.v1.ProcessFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	2,  // 17: chmura.agent.v1.StartupFailure.cause:type_name -> chmura.agent.v1.StartupFailureCause
+	18, // 18: chmura.agent.v1.StartupFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	3,  // 19: chmura.agent.v1.AgentService.Handshake:input_type -> chmura.agent.v1.HandshakeRequest
+	5,  // 20: chmura.agent.v1.AgentService.Session:input_type -> chmura.agent.v1.SessionRequest
+	4,  // 21: chmura.agent.v1.AgentService.Handshake:output_type -> chmura.agent.v1.HandshakeResponse
+	6,  // 22: chmura.agent.v1.AgentService.Session:output_type -> chmura.agent.v1.SessionResponse
+	21, // [21:23] is the sub-list for method output_type
+	19, // [19:21] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_chmura_agent_v1_agent_proto_init() }
@@ -1259,8 +1426,8 @@ func file_chmura_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chmura_agent_v1_agent_proto_rawDesc), len(file_chmura_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   14,
+			NumEnums:      3,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

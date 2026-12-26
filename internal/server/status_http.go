@@ -16,7 +16,8 @@ type adminProjectStatusStore interface {
 }
 
 // RegisterProjectStatusRoute adds the administrator's project status lookup. It
-// takes the last contact with each node from contacts.
+// takes the last contact with each node, and what holds a version that does not
+// start, from contacts.
 func RegisterProjectStatusRoute(mux *http.ServeMux, store adminProjectStatusStore, contacts *NodeContacts) {
 	mux.HandleFunc("GET /v1/spaces/{space}/projects/{project}/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -41,13 +42,24 @@ func projectStatusSnapshot(status state.ProjectDeployStatus, contacts *NodeConta
 		snapshot.Deployment = &api.DeploymentStatus{RevisionID: status.RevisionID, RevisionVersion: status.RevisionVersion,
 			Operation: operationSnapshot(status.Operation), Restarts: status.Restarts, Node: nodeStatusSnapshot(status.NodeID, contacts)}
 		snapshot.Deployment.Process = processStatusSnapshot(status.Process)
+		if !snapshot.Deployment.Operation.Terminal() || status.Operation.Status == state.OperationSucceeded {
+			snapshot.Deployment.StartProblem = startProblemSnapshot(status.Process, status.RunID, contacts)
+		}
 	}
 	for _, earlier := range status.Earlier {
 		snapshot.EarlierVersions = append(snapshot.EarlierVersions, api.EarlierVersionStatus{Slot: earlier.SlotID, RevisionID: earlier.RevisionID,
 			RevisionVersion: earlier.RevisionVersion, Process: processStatusSnapshot(earlier.Process), Restarts: earlier.Restarts,
-			Node: nodeStatusSnapshot(earlier.NodeID, contacts)})
+			StartProblem: startProblemSnapshot(earlier.Process, earlier.RunID, contacts), Node: nodeStatusSnapshot(earlier.NodeID, contacts)})
 	}
 	return snapshot
+}
+
+// startProblemSnapshot is empty once a process is known, because it has started.
+func startProblemSnapshot(process *state.DeployProcessStatus, runID string, contacts *NodeContacts) string {
+	if process != nil {
+		return ""
+	}
+	return string(contacts.startProblem(runID))
 }
 
 func nodeStatusSnapshot(id string, contacts *NodeContacts) *api.NodeStatus {

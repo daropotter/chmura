@@ -25,7 +25,9 @@ type EarlierVersionStatus struct {
 	RevisionVersion int64                `json:"revision-version"`
 	Process         *DeployProcessStatus `json:"process"`
 	Restarts        int64                `json:"restarts"`
-	Node            *NodeStatus          `json:"node,omitempty"`
+	// StartProblem is the same as in DeploymentStatus.
+	StartProblem string      `json:"start-problem,omitempty"`
+	Node         *NodeStatus `json:"node,omitempty"`
 }
 
 type DeploymentStatus struct {
@@ -35,6 +37,9 @@ type DeploymentStatus struct {
 	Process         *DeployProcessStatus `json:"process"`
 	// Restarts counts the restarts since the deploy. Process describes the latest one.
 	Restarts int64 `json:"restarts"`
+	// StartProblem is what the node last said about why the process of the version,
+	// or of its latest restart, does not start.
+	StartProblem string `json:"start-problem,omitempty"`
 	// Node is the node that has the version. It is nil before one is chosen.
 	Node *NodeStatus `json:"node,omitempty"`
 }

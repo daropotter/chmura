@@ -24,9 +24,9 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 	err = tx.QueryRowContext(ctx, `SELECT p.id, COALESCE(r.id, ''), COALESCE(s.version, 0),
 		COALESCE(o.id, ''), COALESCE(o.kind, ''), COALESCE(o.status, ''), COALESCE(o.version, 0),
 		h.ever_ready, COALESCE(t.cause, ''), (SELECT count(*) FROM generations run
-			WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.origin_version AND run.version > d.version), `+generationNode+`, `+deployFailureResult+` `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
+			WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.origin_version AND run.version > d.version), `+generationNode+`, COALESCE(g.operation_id, ''), `+deployFailureResult+` `+projectDeployRows, deployRecordKeyPrefix, deployGenerationKeyPrefix+"*", spaceID, projectID).
 		Scan(&status.ProjectID, &status.RevisionID, &status.RevisionVersion, &status.Operation.ID, &status.Operation.Kind,
-			&status.Operation.Status, &status.Operation.Version, &ready, &terminal, &status.Restarts, &status.NodeID, &failure)
+			&status.Operation.Status, &status.Operation.Version, &ready, &terminal, &status.Restarts, &status.NodeID, &status.RunID, &failure)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.ProjectDeployStatus{}, state.ErrNotFound
 	}
@@ -65,7 +65,7 @@ const earlierVersionRows = `FROM generations d
 func listEarlierVersions(ctx context.Context, tx *sql.Tx, projectID string) ([]state.EarlierVersionStatus, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT g.slot_id, s.revision_id, s.version, (SELECT count(*) FROM generations run
 			WHERE run.scope = g.scope AND run.slot_id = g.slot_id AND run.origin_version = g.origin_version AND run.version > g.origin_version),
-		h.ever_ready, COALESCE(t.cause, ''), `+generationNode+` `+earlierVersionRows+` ORDER BY g.slot_id`, projectID)
+		h.ever_ready, COALESCE(t.cause, ''), `+generationNode+`, g.operation_id `+earlierVersionRows+` ORDER BY g.slot_id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list earlier versions: %w", err)
 	}
@@ -75,7 +75,7 @@ func listEarlierVersions(ctx context.Context, tx *sql.Tx, projectID string) ([]s
 		var version state.EarlierVersionStatus
 		var ready sql.NullBool
 		var terminal state.ProcessTerminalCause
-		if err := rows.Scan(&version.SlotID, &version.RevisionID, &version.RevisionVersion, &version.Restarts, &ready, &terminal, &version.NodeID); err != nil {
+		if err := rows.Scan(&version.SlotID, &version.RevisionID, &version.RevisionVersion, &version.Restarts, &ready, &terminal, &version.NodeID, &version.RunID); err != nil {
 			return nil, fmt.Errorf("read earlier version: %w", err)
 		}
 		if ready.Valid {

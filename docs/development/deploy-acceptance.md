@@ -314,13 +314,22 @@ time since the server last
 [heard from the node's agent](cluster-state.md#agent-session), or `null` when it did
 not since the server started. The CLI prints it as `last contact 12s ago`.
 
+`start-problem` tells what the node last reported about a version, or its latest
+restart, whose process does not start. The CLI prints it as `Start problem:` with a
+short explanation. [Why an application does not
+start](../cli.md#why-an-application-does-not-start) lists the values. The field is absent when a process is
+recorded, when the node reported no problem, and when the server runs the deploy
+itself. It can appear next to a `succeeded` deployment. A later restart then cannot
+start, and the agent keeps trying without a limit. While the agent is away the value
+is as old as the last contact.
+
 `earlier-versions` lists the versions of earlier deploys that are
 [still in place](cluster-state.md#retirement-of-replaced-generations): during an
 update, after a failed one, and when no node can
 [stop the version](cluster-state.md#retirement-of-replaced-generations) that a
 renamed application replaced. The slot of such a version differs from the
 current one when the update renamed the application. Each entry has its `slot`,
-revision, `node`, `restarts` and process facts. The list is absent when there is none.
+revision, `node`, `restarts`, `start-problem` and process facts. The list is absent when there is none.
 [Logs](#read-application-logs) belong to the current deploy unless a revision is
 named.
 

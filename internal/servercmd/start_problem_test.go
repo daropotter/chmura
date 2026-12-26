@@ -1,0 +1,112 @@
+package servercmd
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/daropotter/chmura/internal/cli"
+)
+
+// A version waits before its process starts: a new deploy, a restart of a version
+// that worked, and an update beside it. The status tells what holds each of them.
+func TestStatusTellsWhyAVersionDoesNotStart(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	arguments := append(slices.Clone(fixture.serveArgs), "--deploy-config", config)
+	endpoint, agentAddress, stopServer, serverDone := runAgentListenerServer(t, arguments)
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	awaitStatus := func(what string, matches func(current, earlier string) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			var out, diagnostics bytes.Buffer
+			if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &out, &diagnostics); code != cli.ExitOK {
+				t.Fatalf("status exited %d: %s", code, diagnostics.String())
+			}
+			current, earlier, _ := strings.Cut(out.String(), "Earlier version")
+			if matches(current, earlier) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %s", what, out.String())
+			}
+		}
+	}
+	deploy := func(version string) <-chan int {
+		manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+			strings.Repeat(version, 64), app.Listener.Addr().(*net.TCPAddr).Port))
+		done := make(chan int, 1)
+		go func() {
+			done <- cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, io.Discard, io.Discard)
+		}()
+		return done
+	}
+	const missing, crowded = `"image-not-found"`, `"insufficient-capacity"`
+
+	runtime.setShape(func(pod *corev1.Pod) { pod.Status = waitingForImage(pod, "ErrImagePull") })
+	first := deploy("a")
+	// With such rare heartbeats only a change can carry a problem in time.
+	agent := append(executorArgs(agentAddress, fixture, runtime), "--heartbeat-interval", "1m")
+	_, stopAgent, agentDone := startAgentConnect(t, agent...)
+	awaitStatus("the status must tell that the image is missing", func(current, _ string) bool {
+		return strings.Contains(current, "Process: unobserved") && strings.Contains(current, missing)
+	})
+
+	// A new agent cannot look at the instance yet, so it must not end what is known.
+	stopAgent()
+	awaitExit(t, agentDone, 130, 5*time.Second, "agent")
+	runtime.down.Store(true)
+	startAgentConnect(t, agent...)
+	runtime.awaitAttempt(t)
+	awaitStatus("a new agent that knows nothing hides the reason", func(current, _ string) bool { return strings.Contains(current, missing) })
+	runtime.down.Store(false)
+	runtime.awaitAttempt(t)
+	awaitStatus("the agent must confirm the reason", func(current, _ string) bool { return strings.Contains(current, missing) })
+	runtime.change(startInstance)
+	awaitExit(t, first, cli.ExitOK, 15*time.Second, "deploy")
+	awaitStatus("a version that runs has no start problem", func(current, _ string) bool {
+		return !strings.Contains(current, "Start problem") && strings.Contains(current, "Process start: recorded")
+	})
+
+	// The node has no room for the restart, so the agent creates it again and again.
+	runtime.setShape(func(pod *corev1.Pod) {
+		if strings.Contains(pod.Spec.Containers[0].Image, strings.Repeat("b", 64)) {
+			pod.Status = waitingForImage(pod, "ImagePullBackOff")
+			return
+		}
+		pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OutOfcpu", Message: "Pod was rejected: Node didn't have enough resource: cpu"}
+	})
+	runtime.crash()
+	awaitStatus("the status must tell why the restart waits", func(current, _ string) bool {
+		return strings.Contains(current, `Deployment: "succeeded"`) && strings.Contains(current, "Restarts: 1") && strings.Contains(current, crowded)
+	})
+
+	deploy("b")
+	both := func(current, earlier string) bool {
+		return strings.Contains(current, missing) && !strings.Contains(current, crowded) && strings.Contains(earlier, crowded)
+	}
+	awaitStatus("each version must tell its own reason", both)
+
+	// The server remembers nothing, but the agent tells it again.
+	stopServer()
+	awaitExit(t, serverDone, 130, 5*time.Second, "server")
+	restarted := slices.Clone(arguments)
+	restarted[slices.Index(restarted, "--agent-listen")+1] = agentAddress
+	endpoint, _, _, _ = runAgentListenerServer(t, restarted)
+	awaitStatus("a new server must learn the reasons", both)
+}

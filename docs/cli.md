@@ -420,7 +420,8 @@ is not ready within `deploy.strategy.readiness-timeout`. Without that setting it
 minutes, or `startup-timeout` plus 3 minutes if that is longer. The usual reasons are
 an image that cannot be pulled and an agent that is not connected. The earlier
 version is not replaced. If the new one starts later, the agent stops it, so deploy
-again. `chmura status` shows when the server last heard from the agent of the node.
+again. `chmura status` shows when the server last heard from the agent of the node, and
+[why the application does not start](#why-an-application-does-not-start).
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 
@@ -461,6 +462,38 @@ It exits `0` for `succeeded` and `1` for `failed`, `canceled`, or a stream that
 ends before a terminal state. A recorded failure cause appears in the terminal
 error when available. Ctrl+C ends the local watch with exit `130`.
 Each new watch starts with the latest state of the same operation.
+
+## Why an application does not start
+
+`chmura status` shows a line `Start problem:` when the node of a version told what
+keeps its process from starting:
+
+| Start problem | Meaning | What helps |
+| --- | --- | --- |
+| `image-not-found` | The registry has no such image. With a registry mirror on the node, only the mirror may have said so. | Correct the image, or push it. |
+| `image-access-denied` | The registry refused the image. It may not exist, or it may need credentials: many registries give the same answer for both. A registry can also refuse the address of the node. | Check the name first. Chmura has no setting for registry credentials yet, so access to a private image is set up on the node. |
+| `image-platform-mismatch` | The image has no variant for the operating system and CPU of the node. | Build the image for the node as well. |
+| `registry-unreachable` | The node cannot connect to the registry, or the name of the registry is wrong. | Check the name, then the network of the node. |
+| `registry-rate-limited` | The registry refuses more downloads for now. | Wait, or use another registry. |
+| `image-pull-failed` | The node could not get the image for another reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. | Read the output of the node's agent. |
+| `insufficient-capacity` | The node has too little free CPU or memory for one more instance, or too many instances. During an update the earlier version keeps its share. | Make room on the node. |
+| `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent. |
+| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent. |
+
+Chmura keeps trying, because a registry can come back. You do not have to wait for the
+end of a deploy: correct the image and deploy again, and the new deploy replaces the
+unfinished one. After several failed downloads the node waits up to 5 minutes before the
+next one, so a new deploy can also be faster when you pushed the image late.
+
+No start problem means that the node reported none, not that there is none. The image
+may still be downloading, the agent may be away, or it may be older than this feature. A
+version that the server runs itself, without `agent-node-id`, shows none yet. A start
+command that does not exist ends as a process that exited (`runtime-exit`) without logs.
+An image that was built only for another CPU ends the same way, and its log usually says
+`exec format error`.
+
+A start problem next to a `succeeded` deployment belongs to a later restart that cannot
+start. The agent keeps trying without a limit.
 
 ## Command reference
 

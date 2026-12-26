@@ -219,13 +219,16 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 			}
 		}
 	}()
-	heartbeat := &agentv1.SessionRequest{Message: &agentv1.SessionRequest_Heartbeat{Heartbeat: &agentv1.Heartbeat{}}}
+	// A failed send ends the stream, and Recv then reports why.
+	sendHeartbeat := func(onlyChanged bool) {
+		if heartbeat := work.heartbeat(onlyChanged); heartbeat != nil {
+			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_Heartbeat{Heartbeat: heartbeat}})
+		}
+	}
 	beat := time.NewTicker(interval)
 	defer beat.Stop()
 	silence := time.NewTimer(3 * interval)
 	defer silence.Stop()
-	// A failed send ends the stream, and Recv then reports why.
-	_ = stream.Send(heartbeat)
 	sendReports := func() {
 		for _, report := range work.unsent(session) {
 			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_AssignmentReport{AssignmentReport: report}})
@@ -233,8 +236,10 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 		for _, report := range work.unsentRetirements(session) {
 			_ = stream.Send(&agentv1.SessionRequest{Message: &agentv1.SessionRequest_RetirementReport{RetirementReport: report}})
 		}
+		sendHeartbeat(true)
 	}
 	sendReports()
+	assigned := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -255,13 +260,16 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 				silence.Reset(3 * interval)
 			case response.GetDesiredState() != nil:
 				work.apply(response.GetDesiredState())
+				// The first one waits for the assignments, so that it lists all of them.
+				sendHeartbeat(assigned)
+				assigned = true
 			case response.GetAssignmentReportResult() != nil:
 				work.answered(session, response.GetAssignmentReportResult())
 			}
 		case <-work.wake:
 			sendReports()
 		case <-beat.C:
-			_ = stream.Send(heartbeat)
+			sendHeartbeat(false)
 		}
 	}
 }
