@@ -96,7 +96,7 @@ func recordProcessTerminalInTx(ctx context.Context, tx *sql.Tx, request state.Pr
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read terminal slot head: %w", err)
 	}
-	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID); err != nil {
+	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID, false); err != nil {
 		return state.Process{}, false, err
 	}
 	if (terminal.Cause == state.ProcessStartupTimeout && process.EverReady) ||

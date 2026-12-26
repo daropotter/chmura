@@ -47,6 +47,20 @@ type DeployStart struct {
 // the project accepted a newer one before it finished.
 const DeploySuperseded = "superseded"
 
+// DeployReadinessTimeout is the recorded cause of a deploy that ran but did not
+// become ready in time, for whatever reason.
+const DeployReadinessTimeout = "readiness-timeout"
+
+// UnreadyDeploy selects a running deploy that did not become ready in time and
+// the operation version to fail. The caller authorizes the target and measures
+// the time.
+type UnreadyDeploy struct {
+	SpaceID          string
+	Selection        RevisionSelection
+	OperationVersion int64
+	IdempotencyKey   string
+}
+
 // DeployPreflightCause is a deterministic reason a deploy cannot be executed.
 type DeployPreflightCause string
 

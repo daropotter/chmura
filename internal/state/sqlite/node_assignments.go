@@ -129,8 +129,13 @@ const (
 	generationIsCanceled = `EXISTS (SELECT 1 FROM operations o WHERE o.id = g.operation_id AND o.status = 'canceled')`
 	generationFailed     = `EXISTS (SELECT 1 FROM process_terminals t JOIN generation_processes p USING (scope, slot_id, generation_id)
 		WHERE p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id AND p.ever_ready = 0)`
-	generationTimedOut = `EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
-		AND t.cause = 'startup-timeout')`
+	// The deploy missed its readiness deadline. Every other failed deploy with a
+	// generation recorded how its process ended.
+	deployWasUnready = `(EXISTS (SELECT 1 FROM operations o WHERE o.id = g.operation_id AND o.status = 'failed')
+		AND NOT EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id))`
+	generationTimedOut = `(EXISTS (SELECT 1 FROM process_terminals t WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
+		AND t.cause = 'startup-timeout')
+		OR ` + deployWasUnready + `)`
 	// A restart runs in the same slot, so it waits until the failed instance is gone.
 	generationWaitsForSlot = `EXISTS (SELECT 1 FROM generations earlier
 		JOIN node_assignments e ON e.scope = earlier.scope AND e.slot_id = earlier.slot_id AND e.generation_id = earlier.id
@@ -144,10 +149,11 @@ const (
 	// newer ones, so it comes last, when only a few generations are left.
 	generationIsGivenUp = `(` + generationIsRestarted + `
 		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)) OR ` + newerVersionWasReady + `)`
-	// The process of a run that missed its startup deadline must stop as well. Its
+	// The process of a run that missed its deadline must stop as well. Its
 	// instance stays until the run is restarted or its version is given up, like
-	// the one of a process that exited, because its logs explain the failure.
-	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsGivenUp + `)`
+	// the one of a process that exited, because its logs explain the failure. An
+	// application may have thousands of earlier runs, so the cheap check comes first.
+	generationMustStop = `(` + generationIsRestarted + ` OR ` + generationTimedOut + ` OR ` + generationIsGivenUp + `)`
 )
 
 // ListNodeAssignments returns the assignments a node must run and supervise, in
@@ -161,7 +167,7 @@ func (s *Store) ListNodeAssignments(ctx context.Context, nodeID string) ([]state
 
 // ListNodeRetirements returns the assignments whose process a node must stop,
 // in version order, until RecordNodeRetirement confirms each. One that missed its
-// startup deadline is listed twice: first to stop its process and keep its logs,
+// deadline is listed twice: first to stop its process and keep its logs,
 // and once it is given up, to remove them. A version that failed to start and
 // whose process is gone is in neither list while it keeps its logs.
 func (s *Store) ListNodeRetirements(ctx context.Context, nodeID string) ([]state.NodeAssignment, error) {

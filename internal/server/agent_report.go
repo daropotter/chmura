@@ -17,6 +17,8 @@ import (
 // maxReportField bounds the opaque engine data one report may store.
 const maxReportField = 64 << 10
 
+const agentCompletionKey = "agent-complete-v1"
+
 type assignmentReportStore interface {
 	GetNodeAssignment(context.Context, string, int64) (state.NodeAssignment, error)
 	Get(context.Context, string, string) (state.Operation, error)
@@ -80,6 +82,12 @@ func recordStartup(ctx context.Context, store assignmentReportStore, assignment 
 	// The deploy no longer accepts facts. Repeating what is already known still succeeds.
 	stored, err := store.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
 	if errors.Is(err, state.ErrNotFound) {
+		// The logs of a deploy that ran out of time are found by its process.
+		observation := facts.process
+		observation.IdempotencyKey = "agent-bind-v1"
+		stored, _, err = store.RecordProcess(ctx, observation)
+	}
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
 		return false, nil
 	}
 	return err == nil && facts.heldBy(stored), err
@@ -104,7 +112,7 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 	if _, _, err := store.RecordDeployProcess(ctx, selection, observation); err != nil {
 		return err
 	}
-	completion := state.DeployCompletion{Selection: selection, OperationVersion: operation.Version, IdempotencyKey: "agent-complete-v1"}
+	completion := state.DeployCompletion{Selection: selection, OperationVersion: operation.Version, IdempotencyKey: agentCompletionKey}
 	switch {
 	case facts.everReady:
 		observation.IdempotencyKey, observation.EverReady = "agent-first-readiness-v1", true

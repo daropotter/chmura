@@ -347,3 +347,28 @@ func TestServerGivesUpKeptLogsWithTheNextDeploy(t *testing.T) {
 	send(stream, false)
 	await("removed", stream, false, false)
 }
+
+// The node was out of contact when the deploy ran out of time. Its report comes
+// too late to change that, but it tells where the logs are.
+func TestLateReportOfAnUnreadyDeployKeepsItsLogsReadable(t *testing.T) {
+	fixture := newReportFixture(t)
+	ctx := context.Background()
+	if _, _, err := fixture.store.FailUnreadyDeploy(ctx, state.UnreadyDeploy{SpaceID: fixture.project.SpaceID, Selection: fixture.accepted.Selection,
+		OperationVersion: fixture.operation(t).Version, IdempotencyKey: "timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	if report(t, fixture.open(t), fixture.observed(true)) {
+		t.Fatal("late readiness was recorded")
+	}
+	process, err := fixture.store.GetProjectLogProcess(ctx, fixture.project.SpaceID, fixture.project.ID, "")
+	if err != nil || process.GenerationID != "first" || process.EverReady {
+		t.Fatalf("process with the logs: %+v, %v", process, err)
+	}
+	if operation := fixture.operation(t); operation.Status != state.OperationFailed {
+		t.Fatalf("the late report changed the deploy to %s", operation.Status)
+	}
+	retired, err := fixture.store.ListNodeRetirements(ctx, fixture.assignment.NodeID)
+	if err != nil || len(retired) != 1 || !retired[0].KeepLogs {
+		t.Fatalf("the version does not stop: %+v, %v", retired, err)
+	}
+}

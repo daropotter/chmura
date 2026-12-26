@@ -201,7 +201,8 @@ that both are supervised. Without `agent-node-id` nothing can stop it, so
 `chmura status` still lists it if it was ever ready.
 
 A new version that missed its startup deadline must stop, and so must one whose
-deploy was canceled before it was ready. The process of one that missed its
+deploy missed its [readiness deadline](#readiness-deadline-of-a-deploy) or was
+canceled before it was ready. The process of one that missed a
 deadline is stopped first, and its Pod stays for its logs until the next
 deployment. If an earlier run of the version was ready, it stays until the next
 restart instead. One that exited has nothing to stop, so its Pod stays in the
@@ -213,7 +214,7 @@ status lists.
 must stop. Once a generation is on this list it never leaves it for another
 reason than `Store.RecordNodeRetirement`, which records that the process is
 gone (`stopped_at`, schema version 17). An assignment that may still run
-returns `state.ErrConflict`. The exception is a version that missed its startup
+returns `state.ErrConflict`. The exception is a version that missed a
 deadline. It is listed with `KeepLogs` until the node reports that the process has
 stopped and the instance stays (`logs_kept_at`, schema version 23), and a second
 time, without `KeepLogs`, once the version is given up or restarted.
@@ -366,8 +367,32 @@ instance that is lost before its first readiness fails the deploy.
 
 A node can reject an instance before its container starts, for example when it
 has no room. The agent then deletes that instance and creates it again, at most
-every 10 seconds, until the node accepts it or a newer deploy replaces it. The
-agent says so on standard error.
+every 10 seconds, until the node accepts it, the deploy misses its readiness
+deadline, or a newer deploy replaces it. The agent says so on standard error.
+
+### Readiness deadline of a deploy
+
+A deploy that a node's agent runs, or should run, must become ready within 5
+minutes, or within `startup-timeout` plus 3 minutes if that is longer. Unlike
+`startup-timeout`, this includes the time before the process starts, so it also ends
+a deploy whose image cannot be pulled or whose agent does not return.
+
+The deploy worker measures the time in memory from the first pass in which it sees
+the deploy running. When the server starts, or was paused for more than about 10
+seconds, every open deploy gets its whole time again. Agents first have to
+reconnect and deliver the reports that waited.
+
+One transaction then fails the operation with the cause `readiness-timeout`. It
+conflicts if readiness was recorded or a newer deploy was accepted, so a report that
+arrives just before wins and one just after is refused. If readiness was recorded
+but the report was cut off before it completed the deploy, the deploy succeeds. The
+earlier version stays assigned. The node stops the new one and keeps its logs, also
+if it became ready while the node was out of contact. The process that a late report
+names is still recorded, because the logs are found by it. If the agent was also
+restarted meanwhile, no report names it, and `chmura logs` finds nothing.
+
+A deploy that the server runs itself has no such deadline yet, because the server
+could not stop the version. A `pending` deploy has none either.
 
 ### Restart of a failed application
 
