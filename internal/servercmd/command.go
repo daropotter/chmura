@@ -108,6 +108,7 @@ func newServeCmd() *cobra.Command {
 			}
 			var worker server.DeployWorker
 			var agentNodes *sqlite.Store
+			var contacts server.NodeContacts
 			if cmd.Flags().Changed("state") {
 				database, err := sqlite.Open(cmd.Context(), statePath)
 				if err != nil {
@@ -122,7 +123,7 @@ func newServeCmd() *cobra.Command {
 				server.RegisterSpaceRoutes(handler, database)
 				server.RegisterProjectRoutes(handler, database)
 				server.RegisterDeployRoutes(handler, database)
-				server.RegisterProjectStatusRoute(handler, database)
+				server.RegisterProjectStatusRoute(handler, database, &contacts)
 				server.RegisterOperationRoute(handler, database)
 				server.RegisterOperationEventsRoute(cmd.Context(), handler, database)
 				if deployConfigPath != "" {
@@ -171,7 +172,7 @@ func newServeCmd() *cobra.Command {
 			defer cancel()
 			agents := make(chan error, 1)
 			go func() {
-				agents <- server.ServeAgents(ctx, agentListener, certificate, nodeIssuer.ClientCAs(), agentNodes)
+				agents <- server.ServeAgents(ctx, agentListener, certificate, nodeIssuer.ClientCAs(), agentNodes, &contacts)
 				cancel()
 			}()
 			err = server.Serve(ctx, listener, handler, certificate)

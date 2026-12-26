@@ -32,8 +32,7 @@ type readinessClock struct {
 
 // observe notes the deploys that run at a moment and forgets all others.
 func (c *readinessClock) observe(now time.Time, items []state.DeployWork) {
-	// The system clock also counts the time that the machine slept.
-	gap := max(now.Sub(c.last), now.Round(0).Sub(c.last.Round(0)))
+	gap := elapsedBetween(c.last, now)
 	if gap > c.interval+maxPassGap {
 		c.resumed = now
 	}
@@ -59,6 +58,12 @@ func (c *readinessClock) elapsed(item state.DeployWork) time.Duration {
 		return 0
 	}
 	return c.last.Sub(since)
+}
+
+// elapsedBetween also counts the time that the machine slept, which only the system
+// clock sees.
+func elapsedBetween(start, end time.Time) time.Duration {
+	return max(end.Sub(start), end.Round(0).Sub(start.Round(0)))
 }
 
 // endOverdue ends a deploy that did not become ready in time, and reports whether

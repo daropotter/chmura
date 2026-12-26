@@ -420,7 +420,7 @@ is not ready within `deploy.strategy.readiness-timeout`. Without that setting it
 minutes, or `startup-timeout` plus 3 minutes if that is longer. The usual reasons are
 an image that cannot be pulled and an agent that is not connected. The earlier
 version is not replaced. If the new one starts later, the agent stops it, so deploy
-again.
+again. `chmura status` shows when the server last heard from the agent of the node.
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 

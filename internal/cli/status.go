@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -84,6 +85,9 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 			return err
 		}
 	}
+	if err := printNodeStatus(out, "", deploy.Node); err != nil {
+		return err
+	}
 	if err := printProcessStatus(out, "", deploy.Restarts, process); err != nil {
 		return err
 	}
@@ -92,11 +96,26 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 			earlier.RevisionID, earlier.RevisionVersion, earlier.Slot); err != nil {
 			return err
 		}
+		if err := printNodeStatus(out, "  ", earlier.Node); err != nil {
+			return err
+		}
 		if err := printProcessStatus(out, "  ", earlier.Restarts, earlier.Process); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func printNodeStatus(out io.Writer, indent string, node *api.NodeStatus) error {
+	if node == nil {
+		return nil
+	}
+	contact := "no contact since the server started"
+	if node.LastContactSeconds != nil {
+		contact = fmt.Sprintf("last contact %s ago", time.Duration(*node.LastContactSeconds)*time.Second)
+	}
+	_, err := fmt.Fprintf(out, "%sNode: %s, %s\n", indent, node.NodeID, contact)
+	return err
 }
 
 func printProcessStatus(out io.Writer, indent string, restarts int64, process *api.DeployProcessStatus) error {

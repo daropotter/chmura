@@ -24,14 +24,18 @@ func (c *Client) ProjectStatus(ctx context.Context, target DeployTarget, token s
 	if deploy := response.Deployment; deploy != nil {
 		op := deploy.Operation
 		if !api.ValidOperationID(deploy.RevisionID) || deploy.RevisionVersion <= 0 ||
-			!api.ValidOperationID(op.OperationID) || op.Kind != "deploy" || !validOperationSnapshot(op, op.OperationID) {
+			!api.ValidOperationID(op.OperationID) || op.Kind != "deploy" || !validOperationSnapshot(op, op.OperationID) || !validNodeStatus(deploy.Node) {
 			return api.ProjectStatus{}, errors.New("invalid project deployment status")
 		}
 	}
 	for _, earlier := range response.EarlierVersions {
-		if earlier.Slot == "" || !api.ValidOperationID(earlier.RevisionID) || earlier.RevisionVersion <= 0 {
+		if earlier.Slot == "" || !api.ValidOperationID(earlier.RevisionID) || earlier.RevisionVersion <= 0 || !validNodeStatus(earlier.Node) {
 			return api.ProjectStatus{}, errors.New("invalid earlier version status")
 		}
 	}
 	return response, nil
+}
+
+func validNodeStatus(node *api.NodeStatus) bool {
+	return node == nil || api.ValidOperationID(node.NodeID) && (node.LastContactSeconds == nil || *node.LastContactSeconds >= 0)
 }
