@@ -103,8 +103,11 @@ func testReadsAfterManyDeploys(t *testing.T, ready, assigned, names int) {
 	if _, _, err := store.AcceptDeploy(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	read := func(name string, want int, read func(context.Context) (int, error)) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// With the race detector on a busy machine the slower reads take up to 2
+	// seconds. Without their indexes they take more than 30.
+	const fast, slower = 2 * time.Second, 10 * time.Second
+	read := func(name string, limit time.Duration, want int, read func(context.Context) (int, error)) {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		began := time.Now()
 		if versions, err := read(ctx); err != nil || versions != want {
@@ -112,30 +115,30 @@ func testReadsAfterManyDeploys(t *testing.T, ready, assigned, names int) {
 		}
 		t.Logf("%s took %s", name, time.Since(began))
 	}
-	read("assignments", assigned, func(ctx context.Context) (int, error) {
+	read("assignments", slower, assigned, func(ctx context.Context) (int, error) {
 		list, err := store.ListNodeAssignments(ctx, node.ID)
 		return len(list), err
 	})
 	// Nothing has confirmed the stop of the first version.
-	read("retirements", ready, func(ctx context.Context) (int, error) {
+	read("retirements", fast, ready, func(ctx context.Context) (int, error) {
 		list, err := store.ListNodeRetirements(ctx, node.ID)
 		return len(list), err
 	})
-	read("restart candidates", 0, func(ctx context.Context) (int, error) {
+	read("restart candidates", fast, 0, func(ctx context.Context) (int, error) {
 		list, err := store.ListRestartCandidates(ctx, node.ID)
 		return len(list), err
 	})
 	// Every start of a server with an agent node reads these.
-	read("renamed without a node", 0, func(ctx context.Context) (int, error) {
+	read("renamed without a node", fast, 0, func(ctx context.Context) (int, error) {
 		list, err := store.ListRenamedWithoutNode(ctx, project.ID)
 		return len(list), err
 	})
-	read("status", 1, func(ctx context.Context) (int, error) {
+	read("status", slower, 1, func(ctx context.Context) (int, error) {
 		status, err := store.GetProjectDeployStatus(ctx, project.SpaceID, project.ID)
 		return len(status.Earlier), err
 	})
 	// The same revision was deployed every time here, so all of them match.
-	read("logs of an earlier version", 1, func(ctx context.Context) (int, error) {
+	read("logs of an earlier version", slower, 1, func(ctx context.Context) (int, error) {
 		_, err := store.GetProjectLogProcess(ctx, project.SpaceID, project.ID, accepted.Selection.RevisionID)
 		return 1, err
 	})
