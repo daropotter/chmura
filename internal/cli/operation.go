@@ -77,10 +77,15 @@ func inspectOperation(cmd *cobra.Command, client *apiclient.Client, id, token st
 		return err
 	}
 	if snapshot.FailureCause != "" {
-		_, err := fmt.Fprintf(out, "Failure cause: %q\n", snapshot.FailureCause)
-		return err
+		if _, err := fmt.Fprintf(out, "Failure cause: %q\n", snapshot.FailureCause); err != nil {
+			return err
+		}
 	}
-	return nil
+	label := "Start problem"
+	if snapshot.Terminal() {
+		label = "Last start problem"
+	}
+	return printStartProblem(out, label, snapshot.StartProblem)
 }
 
 func watchOperation(cmd *cobra.Command, client *apiclient.Client, id, token string) error {
@@ -101,11 +106,21 @@ func followOperation(ctx context.Context, out io.Writer, client *apiclient.Clien
 		_, err := fmt.Fprintf(out, "Operation %s (%q) at version %d: %q\n",
 			snapshot.OperationID, snapshot.Kind, snapshot.Version, snapshot.Status)
 		return err
+	}, func(problem string) error {
+		if problem == "" {
+			_, err := fmt.Fprintf(out, "Operation %s: the start problem is no longer reported\n", id)
+			return err
+		}
+		_, err := fmt.Fprintf(out, "Operation %s waits, start problem: %s\n", id, describeStartProblem(problem))
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("watch operation %s: %w", id, err)
 	}
 	if terminal.Status != "succeeded" {
+		if terminal.FailureCause != "" && terminal.StartProblem != "" {
+			return fmt.Errorf("operation %s ended with status %q: %q; last start problem: %s", id, terminal.Status, terminal.FailureCause, describeStartProblem(terminal.StartProblem))
+		}
 		if terminal.FailureCause != "" {
 			return fmt.Errorf("operation %s ended with status %q: %q", id, terminal.Status, terminal.FailureCause)
 		}

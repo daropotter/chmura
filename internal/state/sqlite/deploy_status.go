@@ -36,7 +36,7 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 	if status.Operation.ID == "" {
 		return state.ProjectDeployStatus{ProjectID: status.ProjectID}, nil
 	}
-	status.Operation.FailureCause = deployFailureCause(failure)
+	setDeployFailure(&status.Operation, failure)
 	if ready.Valid {
 		status.Process = &state.DeployProcessStatus{EverReady: ready.Bool, TerminalCause: terminal}
 	}

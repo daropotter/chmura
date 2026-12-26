@@ -28,10 +28,10 @@ func describeStartProblem(problem string) string {
 	return fmt.Sprintf("%q", problem)
 }
 
-func printStartProblem(out io.Writer, indent, problem string) error {
+func printStartProblem(out io.Writer, label, problem string) error {
 	if problem == "" {
 		return nil
 	}
-	_, err := fmt.Fprintf(out, "%sStart problem: %s\n", indent, describeStartProblem(problem))
+	_, err := fmt.Fprintf(out, "%s: %s\n", label, describeStartProblem(problem))
 	return err
 }

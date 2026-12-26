@@ -124,10 +124,10 @@ func newServeCmd() *cobra.Command {
 				server.RegisterProjectRoutes(handler, database)
 				server.RegisterDeployRoutes(handler, database)
 				server.RegisterProjectStatusRoute(handler, database, &contacts)
-				server.RegisterOperationRoute(handler, database)
-				server.RegisterOperationEventsRoute(cmd.Context(), handler, database)
+				server.RegisterOperationRoute(handler, database, &contacts)
+				server.RegisterOperationEventsRoute(cmd.Context(), handler, database, &contacts)
 				if deployConfigPath != "" {
-					worker, err = configureProjectDeploy(cmd.Context(), handler, database, deployConfigPath, agentAddress != "")
+					worker, err = configureProjectDeploy(cmd.Context(), handler, database, deployConfigPath, agentAddress != "", &contacts)
 					if err != nil {
 						return err
 					}

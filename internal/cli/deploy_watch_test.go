@@ -24,11 +24,13 @@ func TestDeployFollowsAcceptedOperation(t *testing.T) {
 	writeFile(t, manifest, deployManifest)
 	for _, tc := range []struct {
 		name, terminal, diagnostic string
+		startProblem               string
 		detach, cancelWatch        bool
 		want                       int
 	}{
 		{name: "succeeded", terminal: "succeeded", want: ExitOK},
 		{name: "failed", terminal: "failed", diagnostic: "failed", want: ExitError},
+		{name: "wrong image", terminal: "failed", startProblem: "image-not-found", diagnostic: "no such image", want: ExitError},
 		{name: "canceled rollout", terminal: "canceled", diagnostic: "canceled", want: ExitError},
 		{name: "disconnected", diagnostic: "before a terminal state", want: ExitError},
 		{name: "interrupted watch", cancelWatch: true, want: ExitInterrupted},
@@ -62,13 +64,16 @@ func TestDeployFollowsAcceptedOperation(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = fmt.Fprintf(w, "event: operation\ndata: {\"operation-id\":%q,\"kind\":\"deploy\",\"status\":\"running\",\"version\":2}\n\n", id)
+				if tc.startProblem != "" {
+					_, _ = fmt.Fprintf(w, "event: start-problem\ndata: {\"start-problem\":%q}\n\nevent: start-problem\ndata: {}\n\n", tc.startProblem)
+				}
 				if tc.cancelWatch {
 					w.(http.Flusher).Flush()
 					cancel()
 					return
 				}
 				if tc.terminal != "" {
-					_, _ = fmt.Fprintf(w, "event: operation\ndata: {\"operation-id\":%q,\"kind\":\"deploy\",\"status\":%q,\"version\":3}\n\n", id, tc.terminal)
+					_, _ = fmt.Fprintf(w, "event: operation\ndata: {\"operation-id\":%q,\"kind\":\"deploy\",\"status\":%q,\"version\":3,\"failure-cause\":%q,\"start-problem\":%q}\n\n", id, tc.terminal, map[bool]string{true: "readiness-timeout"}[tc.startProblem != ""], tc.startProblem)
 				}
 			})
 			fixture, ca := startDeployCLIServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +104,10 @@ func TestDeployFollowsAcceptedOperation(t *testing.T) {
 			}
 			if !tc.cancelWatch && !strings.Contains(stderr.String(), "running") {
 				t.Fatal("foreground deploy omitted rollout progress")
+			}
+			// Once while the deploy waits and once with the failure.
+			if got := strings.Count(stderr.String(), "image-not-found"); tc.startProblem != "" && got != 2 {
+				t.Fatalf("the reason appears %d times: %q", got, stderr.String())
 			}
 			if tc.terminal != "" && !strings.Contains(stderr.String(), tc.terminal) {
 				t.Fatal("foreground deploy omitted its terminal status")

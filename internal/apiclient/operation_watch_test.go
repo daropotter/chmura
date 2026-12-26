@@ -41,7 +41,7 @@ func TestWatchOperationOutlivesRequestTimeout(t *testing.T) {
 	result, err := client.WatchOperation(ctx, "op_test", strings.Repeat("a", 64), func(snapshot api.OperationSnapshot) error {
 		snapshots = append(snapshots, snapshot)
 		return nil
-	})
+	}, nil)
 	if err != nil || len(snapshots) != 2 || result.Status != "succeeded" {
 		t.Fatalf("watch did not reach a terminal snapshot after the ordinary timeout: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestWatchOperationStopsWhenStreamGoesIdle(t *testing.T) {
 	go func() {
 		_, err := client.WatchOperation(ctx, "op_test", strings.Repeat("a", 64), func(api.OperationSnapshot) error {
 			return nil
-		})
+		}, nil)
 		watchDone <- err
 	}()
 	select {
@@ -122,7 +122,7 @@ func TestWatchOperationKeepAliveRenewsIdleTimeout(t *testing.T) {
 	defer cancel()
 	result, err := client.WatchOperation(ctx, "op_test", strings.Repeat("a", 64), func(api.OperationSnapshot) error {
 		return nil
-	})
+	}, nil)
 	if err != nil || result.Status != "succeeded" {
 		t.Fatalf("comment keep-alive did not renew the idle deadline: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestWatchOperationCancelsOpenStream(t *testing.T) {
 	_, err = client.WatchOperation(ctx, "op_test", strings.Repeat("a", 64), func(api.OperationSnapshot) error {
 		cancel()
 		return nil
-	})
+	}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("watch lost the cancellation cause: %v", err)
 	}

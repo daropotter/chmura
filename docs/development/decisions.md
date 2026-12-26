@@ -488,3 +488,22 @@ lost nodes would not cover the second case, and it needs a definition of "online
 - Deploys that the server runs itself are not covered. The server cannot stop their
   version, and a later deploy would need an agent. A declared `readiness-timeout`
   is refused there, because ignoring it would be silent.
+
+## A start problem explains a deploy but does not end it
+
+The agent reports what keeps an instance from starting, for example a missing image. The
+deploy still waits for its `readiness-timeout`.
+
+**Why.** Most of these problems can go away: a registry comes back, an image is pushed
+late, another application leaves room. A user who sees the reason can deploy again at
+once, which replaces the unfinished deploy.
+
+**Consequences.**
+
+- The value names only what the node proved. Registries answer the same for a private
+  and for a missing repository, so `image-access-denied` covers both.
+- The cause of a failed pull is known only from the runtime's text. An unknown text
+  gives `image-pull-failed`. A new k3s release can change the texts, so check them
+  with the k3s acceptance.
+- The server keeps the current problems in memory, as it does the last contact. Only a
+  deploy that ran out of time records its problem.

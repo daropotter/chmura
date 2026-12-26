@@ -6,6 +6,10 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"google.golang.org/grpc"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
 	"github.com/daropotter/chmura/internal/state"
@@ -57,4 +61,49 @@ func TestAHeartbeatListsTheCurrentStartProblems(t *testing.T) {
 	work.setProblem(run, 2, state.ImageNotFound)
 	delete(listed, 2)
 	expect("after a version left", work.heartbeat(true), listed)
+}
+
+// lateSession is a server whose first desired state takes a while.
+type lateSession struct {
+	agentv1.AgentServiceClient
+	grpc.ClientStream
+	ctx   context.Context
+	delay time.Duration
+	sent  chan *agentv1.SessionRequest
+}
+
+func (s *lateSession) Session(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[agentv1.SessionRequest, agentv1.SessionResponse], error) {
+	return s, nil
+}
+
+func (s *lateSession) Send(request *agentv1.SessionRequest) error {
+	s.sent <- request
+	return nil
+}
+
+func (s *lateSession) Recv() (*agentv1.SessionResponse, error) {
+	select {
+	case <-time.After(s.delay):
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
+	}
+	s.delay = time.Hour
+	return &agentv1.SessionResponse{Message: &agentv1.SessionResponse_DesiredState{DesiredState: &agentv1.DesiredState{Assignments: []*agentv1.Assignment{{Version: 7}}}}}, nil
+}
+
+// An empty list would tell the server that no version has a problem.
+func TestARestartedAgentListsNothingBeforeItKnowsItsVersions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream := &lateSession{ctx: ctx, delay: 25 * time.Second, sent: make(chan *agentv1.SessionRequest, 10)}
+		done := make(chan error, 1)
+		go func() { done <- runSession(ctx, stream, 10*time.Second, newNodeWork(ctx, nil, io.Discard), 1) }()
+		first := <-stream.sent
+		if problems := first.GetHeartbeat().GetStartProblems(); len(problems) != 1 || problems[0].GetVersion() != 7 {
+			t.Fatalf("the first heartbeat does not name the version that the agent has not looked at: %v", first)
+		}
+		cancel()
+		<-done
+	})
 }

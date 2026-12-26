@@ -44,6 +44,8 @@ type DeployWorker struct {
 	// reports complete it. The worker also restarts that node's failed
 	// applications. Slots and Runtime are unused.
 	AgentNodeID string
+	// Contacts tells what held a deploy that runs out of time. It may be nil.
+	Contacts *NodeContacts
 }
 
 // Run repeats dispatch passes at the configured interval, and ends the deploys of

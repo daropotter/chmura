@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
 	"github.com/daropotter/chmura/internal/state"
@@ -72,5 +74,60 @@ func TestStatusShowsAStartProblemOnlyWhileAVersionWaits(t *testing.T) {
 		if got := snapshot.EarlierVersions[0].StartProblem; test.status != state.OperationFailed && got != test.want {
 			t.Errorf("%s, earlier version: %q, want %q", name, got, test.want)
 		}
+	}
+}
+
+// overdueStore holds one running deploy.
+type overdueStore struct {
+	DeployWorkerStore
+	bound  bool
+	failed *state.UnreadyDeploy
+}
+
+func (s overdueStore) GetRevision(context.Context, string, string, string) (state.Revision, error) {
+	return state.Revision{Manifest: []byte("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64) +
+		"}\n    ports:\n      web: {number: 80, protocol: tcp}\n    health: {check: {tcp: {port: web}}}\n")}, nil
+}
+
+func (s overdueStore) GetProcess(context.Context, string, string, string) (state.Process, error) {
+	if s.bound {
+		return state.Process{}, nil
+	}
+	return state.Process{}, state.ErrNotFound
+}
+
+func (s overdueStore) FailUnreadyDeploy(_ context.Context, request state.UnreadyDeploy) (state.Operation, bool, error) {
+	*s.failed = request
+	return state.Operation{}, true, nil
+}
+
+func TestAnOverdueDeployRecordsWhyItDidNotStart(t *testing.T) {
+	contacts := &NodeContacts{}
+	contacts.recordProblems("node_a", []state.NodeAssignment{{Version: 1, Generation: state.Generation{OperationID: "op_web"}}},
+		[]*agentv1.StartProblem{{Version: 1, Cause: agentv1.StartProblemCause_START_PROBLEM_CAUSE_IMAGE_NOT_FOUND}})
+	item := state.DeployWork{Project: state.Project{ID: "prj_shop", Name: "shop", SpaceID: "sp_home"}, StartVersion: 1, OperationVersion: 2,
+		SlotID: "web/0", GenerationID: "op_web", NodeID: "node_a", Selection: state.RevisionSelection{ProjectID: "prj_shop", RevisionID: "rev_1", OperationID: "op_web", Version: 1}}
+	for name, test := range map[string]struct {
+		bound    bool
+		contacts *NodeContacts
+		want     state.StartProblem
+	}{
+		"held before its process": {false, contacts, state.ImageNotFound},
+		// The heartbeat that clears the problem can come after the process.
+		"process that is not ready": {true, contacts, ""},
+		"nothing known":             {false, &NodeContacts{}, ""},
+		"worker without contacts":   {false, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var failed state.UnreadyDeploy
+			worker := DeployWorker{Store: overdueStore{bound: test.bound, failed: &failed}, AgentNodeID: "node_a", Contacts: test.contacts}
+			ended, err := worker.endOverdue(context.Background(), item, time.Hour)
+			if err != nil || !ended || failed.IdempotencyKey == "" {
+				t.Fatalf("the deploy did not end: %v, %v", ended, err)
+			}
+			if failed.StartProblem != test.want {
+				t.Fatalf("recorded %q, want %q", failed.StartProblem, test.want)
+			}
+		})
 	}
 }

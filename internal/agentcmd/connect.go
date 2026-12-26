@@ -269,7 +269,9 @@ func runSession(ctx context.Context, client agentv1.AgentServiceClient, interval
 		case <-work.wake:
 			sendReports()
 		case <-beat.C:
-			sendHeartbeat(false)
+			if assigned {
+				sendHeartbeat(false)
+			}
 		}
 	}
 }

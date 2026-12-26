@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/daropotter/chmura/internal/api"
 	"github.com/daropotter/chmura/internal/state"
 )
 
@@ -17,9 +18,10 @@ const (
 	operationWriteTimeout = 2 * time.Second
 )
 
-// RegisterOperationEventsRoute streams recorded operation progress. Canceling
+// RegisterOperationEventsRoute streams recorded operation progress, and from contacts
+// what holds a running deploy. Canceling
 // serverContext closes watches so ordinary HTTP requests can drain on shutdown.
-func RegisterOperationEventsRoute(serverContext context.Context, mux *http.ServeMux, store adminOperationStore) {
+func RegisterOperationEventsRoute(serverContext context.Context, mux *http.ServeMux, store adminOperationStore, contacts *NodeContacts) {
 	mux.HandleFunc("GET /v1/operations/{operation}/events", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -34,15 +36,16 @@ func RegisterOperationEventsRoute(serverContext context.Context, mux *http.Serve
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		streamOperation(ctx, w, store, progress)
+		streamOperation(ctx, w, store, contacts, progress)
 	})
 }
 
-func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOperationStore, progress state.OperationProgress) {
+func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOperationStore, contacts *NodeContacts, progress state.OperationProgress) {
 	controller := http.NewResponseController(w)
 	ticker := time.NewTicker(operationPollInterval)
 	defer ticker.Stop()
 	var lastVersion int64
+	var lastProblem state.StartProblem
 	var lastWrite time.Time
 	for ctx.Err() == nil {
 		if progress.Version > lastVersion {
@@ -55,6 +58,15 @@ func streamOperation(ctx context.Context, w http.ResponseWriter, store adminOper
 				return
 			}
 			lastVersion = progress.Version
+			lastWrite = time.Now()
+		}
+		if problem := contacts.startProblem(progress.ID); problem != lastProblem {
+			// Older clients skip an event type that they do not know.
+			data, err := json.Marshal(api.StartProblemEvent{StartProblem: string(problem)})
+			if err != nil || writeEventFrame(w, controller, "event: start-problem\ndata: "+string(data)+"\n\n") != nil {
+				return
+			}
+			lastProblem = problem
 			lastWrite = time.Now()
 		} else if time.Since(lastWrite) >= operationKeepAlive {
 			if writeEventFrame(w, controller, ": keep-alive\n\n") != nil {

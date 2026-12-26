@@ -14,11 +14,16 @@ type adminOperationStore interface {
 	GetPublicOperationProgress(context.Context, string) (state.OperationProgress, error)
 }
 
-// RegisterOperationRoute adds the installation administrator's operation lookup.
-func RegisterOperationRoute(mux *http.ServeMux, store adminOperationStore) {
+// RegisterOperationRoute adds the installation administrator's operation lookup. It
+// takes what holds a running deploy from contacts.
+func RegisterOperationRoute(mux *http.ServeMux, store adminOperationStore, contacts *NodeContacts) {
 	mux.HandleFunc("GET /v1/operations/{operation}", func(w http.ResponseWriter, r *http.Request) {
 		if progress, ok := readAuthorizedOperation(w, r, store); ok {
-			writeAPIJSON(w, http.StatusOK, operationSnapshot(progress))
+			snapshot := operationSnapshot(progress)
+			if !snapshot.Terminal() {
+				snapshot.StartProblem = string(contacts.startProblem(progress.ID))
+			}
+			writeAPIJSON(w, http.StatusOK, snapshot)
 		}
 	})
 }
@@ -43,6 +48,6 @@ func readAuthorizedOperation(w http.ResponseWriter, r *http.Request, store admin
 func operationSnapshot(progress state.OperationProgress) api.OperationSnapshot {
 	return api.OperationSnapshot{
 		OperationID: progress.ID, Kind: progress.Kind, Status: string(progress.Status), Version: progress.Version,
-		FailureCause: progress.FailureCause,
+		FailureCause: progress.FailureCause, StartProblem: string(progress.StartProblem),
 	}
 }

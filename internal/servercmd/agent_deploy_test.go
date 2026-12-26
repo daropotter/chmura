@@ -292,7 +292,7 @@ func TestInterruptedUpdateEndsWithoutAgentNode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, agentConfig, true)
+			worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, agentConfig, true, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,7 +303,7 @@ func TestInterruptedUpdateEndsWithoutAgentNode(t *testing.T) {
 
 			if mode.after == "admission" {
 				// The server cannot finish it, and says who can.
-				alone, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false)
+				alone, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -351,7 +351,7 @@ func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	withNode, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+	withNode, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -921,7 +921,7 @@ func TestAgentTakesOverApplicationsThatTheServerLeftAfterARename(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false)
+	worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

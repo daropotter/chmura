@@ -58,7 +58,7 @@ func readDeployConfig(path string) (deployConfig, error) {
 	return config, nil
 }
 
-func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *sqlite.Store, path string, agentChannel bool) (server.DeployWorker, error) {
+func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *sqlite.Store, path string, agentChannel bool, contacts *server.NodeContacts) (server.DeployWorker, error) {
 	config, err := readDeployConfig(path)
 	if err != nil {
 		return server.DeployWorker{}, err
@@ -96,6 +96,7 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 		Store:       projectDeployStore{Store: database, project: project},
 		Slots:       &supervision.SlotRunner{},
 		AgentNodeID: config.AgentNodeID,
+		Contacts:    contacts,
 		Runtime: func(_ context.Context, clusterID string) (k3s.Supervisor, error) {
 			if clusterID != space.ClusterID {
 				return k3s.Supervisor{}, state.ErrConflict
