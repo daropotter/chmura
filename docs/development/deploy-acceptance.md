@@ -328,8 +328,8 @@ generation. The runtime verifies the exact process before and after the
 read. The server confirms that the project still selects that process before
 returning any bytes. This supports a running or exited process whose logs are
 still available. After a `startup-timeout` the agent stops the process and
-[keeps its logs](cluster-state.md#assigned-work) until the next deployment. The
-kubeconfig must allow reading Pods and their logs.
+[keeps its logs](cluster-state.md#assigned-work) until the next deployment or
+restart. The kubeconfig must allow reading Pods and their logs.
 
 While an earlier version is still in place, `--revision <revision-id>` reads its
 logs instead. The ID is the one that `chmura status` shows for it, and the current

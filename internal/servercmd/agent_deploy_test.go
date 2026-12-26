@@ -582,6 +582,62 @@ func TestFailedApplicationRestartsInItsSlot(t *testing.T) {
 	}
 }
 
+// The application starts only while something it needs is up. It fails while
+// that is down for longer than its startup-timeout, and nobody deploys again.
+func TestApplicationIsRestartedUntilItStarts(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	endpoint, agentAddress, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+	startAgentConnect(t, executorArgs(agentAddress, fixture, runtime)...)
+	app, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := app.Addr().(*net.TCPAddr)
+	manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      startup-timeout: 1s\n      check:\n        tcp: {port: web}\n        interval: 100ms\n",
+		strings.Repeat("a", 64), address.Port))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	defer cancel()
+	run := func(args ...string) string {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		if code := cli.ExecuteContext(ctx, append(args, "--endpoint", endpoint, "--ca-cert", fixture.serverCert), &out, &diagnostics); code != cli.ExitOK {
+			t.Fatalf("%s exited %d: %s", args[0], code, diagnostics.String())
+		}
+		return out.String()
+	}
+	awaitStatus := func(within time.Duration, want ...string) {
+		t.Helper()
+		for deadline := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+			status := run("status", target)
+			if !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(status, line) }) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("status does not show %q: %s", want, status)
+			}
+		}
+	}
+	run("deploy", target, "--file", manifest)
+
+	app.Close()
+	runtime.crash()
+	awaitStatus(10*time.Second, "Restarts: 1", string(state.ProcessStartupTimeout))
+	if logs := run("logs", target); logs == "" {
+		t.Fatal("no logs explain the missed startup deadline")
+	}
+	if app, err = net.Listen("tcp", address.String()); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	awaitStatus(20*time.Second, "Restarts: 2", "First readiness recorded: yes")
+	if instances := runtime.count(); instances != 1 {
+		t.Fatalf("the application runs in %d instances, want 1", instances)
+	}
+}
+
 func TestRestartDelayDoesNotTrustTheNode(t *testing.T) {
 	for _, test := range []struct {
 		name    string

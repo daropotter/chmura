@@ -396,9 +396,12 @@ used to hang.
 - A failed application is not restarted while its agent cannot reach the
   server. It is restarted after the agent reconnects.
 - The delays are fixed. They are not part of `chmura.yaml`.
-- Missing `startup-timeout` is not retried, also after a restart. An
-  application whose dependency is down for longer than that stays stopped until
-  the next deploy.
+- A version that worked before is restarted until it works again, also when a
+  restart misses `startup-timeout`. An application whose dependency was down
+  comes back without a deploy: its next restart begins at most 5 minutes after
+  the last one failed.
+- A deploy that never became ready is not retried. It has reported a failure, and
+  a version that starts to serve after that would be a surprise.
 
 ## A version that missed its startup deadline is stopped in place
 

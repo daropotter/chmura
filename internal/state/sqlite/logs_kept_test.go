@@ -75,7 +75,7 @@ func TestTimedOutVersionKeepsItsLogsUntilItIsReplaced(t *testing.T) {
 	h.retiring("both removed", nil)
 }
 
-func TestTimedOutRestartKeepsItsLogs(t *testing.T) {
+func TestTimedOutRestartKeepsItsLogsUntilItIsRestarted(t *testing.T) {
 	h := newSlotHistory(t, filepath.Join(t.TempDir(), "state.db"))
 	h.deploySlot("web/0", "one")
 	h.must(h.observe("one", true))
@@ -85,13 +85,44 @@ func TestTimedOutRestartKeepsItsLogs(t *testing.T) {
 	h.must(h.observe("one-again", false))
 	h.must(h.fail("one-again", state.ProcessStartupTimeout))
 	h.report(h.retiring("restart timed out", map[string]bool{"one-again": true})["one-again"], true)
-	h.expect("restart timed out", nil, nil, nil)
+	h.expect("restart timed out", nil, nil, []string{"one-again"})
 
-	// The version worked before, but it is not restarted again, so there is
-	// nothing to go back to and no way to its logs after the next deploy.
+	// The version worked before, so the next deploy does not give it up.
 	h.deploySlot("web/0", "two")
-	h.retiring("next deploy", map[string]bool{"one-again": false})
-	h.earlier("next deploy")
+	h.expect("next deploy", []string{"two"}, nil, []string{"one-again"})
+	h.earlier("next deploy", "web/0")
+	status, err := h.store.GetProjectDeployStatus(context.Background(), h.project.SpaceID, h.project.ID)
+	h.must(err)
+	logs, err := h.store.GetProjectLogProcess(context.Background(), h.project.SpaceID, h.project.ID, status.Earlier[0].RevisionID)
+	if err != nil || logs.GenerationID != "one-again" {
+		t.Fatalf("logs of the timed out restart: %+v, %v", logs, err)
+	}
+
+	h.must(h.restart("one-again", "one-third"))
+	h.report(h.retiring("restarted again", map[string]bool{"one-again": false})["one-again"], false)
+	h.expect("both start", []string{"two", "one-third"}, nil, nil)
+	h.must(h.observe("two", false))
+	h.failDeploy("two", state.ProcessStartupTimeout)
+	h.must(h.observe("one-third", false))
+	h.must(h.observe("one-third", true))
+	h.expect("the earlier version works again", []string{"one-third"}, []string{"two"}, nil)
+}
+
+func TestNewerReadyVersionEndsTheRestartsOfATimedOutOne(t *testing.T) {
+	h := newSlotHistory(t, filepath.Join(t.TempDir(), "state.db"))
+	h.deploySlot("web/0", "one")
+	h.must(h.observe("one", true))
+	h.must(h.fail("one", state.ProcessExited))
+	h.must(h.restart("one", "one-again"))
+	h.stopped()
+	h.must(h.observe("one-again", false))
+	h.must(h.fail("one-again", state.ProcessStartupTimeout))
+	h.report(h.retiring("restart timed out", map[string]bool{"one-again": true})["one-again"], true)
+	h.deploySlot("site/0", "two")
+	h.expect("renamed", []string{"two"}, nil, []string{"one-again"})
+	h.must(h.in("site/0").observe("two", true))
+	h.expect("newer version ready", []string{"two"}, []string{"one-again"}, nil)
+	h.earlier("newer version ready")
 }
 
 // An agent of an earlier release removed the instance before the upgrade, or

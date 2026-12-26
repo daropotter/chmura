@@ -142,14 +142,11 @@ const (
 	// only the latest run stays. This never reverts: a version that must stop can
 	// no longer record readiness. The search for a newer ready version may read all
 	// newer ones, so it comes last, when only a few generations are left.
-	//
-	// A run that missed its startup deadline is not restarted, so the next deploy
-	// gives it up even if its version was ready before.
 	generationIsGivenUp = `(` + generationIsRestarted + `
-		OR ((NOT ` + versionWasReady + ` OR ` + generationTimedOut + `) AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)) OR ` + newerVersionWasReady + `)`
+		OR (NOT ` + versionWasReady + ` AND (` + newerVersionExists + ` OR ` + generationIsCanceled + `)) OR ` + newerVersionWasReady + `)`
 	// The process of a run that missed its startup deadline must stop as well. Its
-	// instance stays until the version is given up, like the one of a newest
-	// version that exited, because its logs explain the failure.
+	// instance stays until the run is restarted or its version is given up, like
+	// the one of a process that exited, because its logs explain the failure.
 	generationMustStop = `(` + generationTimedOut + ` OR ` + generationIsGivenUp + `)`
 )
 

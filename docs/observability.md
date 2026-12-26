@@ -127,9 +127,9 @@ chmura logs company:production/shop/api --since 15m --tail 200
 
 While an update is starting, and after one that failed, an earlier version keeps
 serving. Without `--revision` the logs are those of the newest deploy. They stay
-available until the next deploy, also after its process exited or was stopped by a
-`startup-timeout`. `chmura status` shows the revision ID of the earlier version, and
-`--revision` reads its logs for as long as it is in place.
+available until the next deploy or restart, also after its process exited or was
+stopped by a `startup-timeout`. `chmura status` shows the revision ID of the
+earlier version, and `--revision` reads its logs for as long as it is in place.
 
 Chmura forwards logs **verbatim** and does not scrub secrets from them. It cannot
 be done reliably, and pretending logs are safe would be worse than the plain

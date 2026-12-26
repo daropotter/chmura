@@ -20,10 +20,10 @@ const restartKeyPrefix = "restart:"
 const maxListedFailures = 16
 
 // generationNeedsRestart selects a generation g that its slot keeps and whose
-// process exited, became unhealthy or was lost. A version that was never ready
-// has failed instead, and a missed startup deadline is a failure as well.
-const generationNeedsRestart = `NOT ` + generationMustStop + ` AND ` + versionWasReady + ` AND EXISTS (SELECT 1 FROM process_terminals t
-	WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy', 'instance-lost'))`
+// process exited, became unhealthy, was lost or missed its startup deadline. A
+// version that was never ready has failed instead: its deploy failed.
+const generationNeedsRestart = `NOT ` + generationIsGivenUp + ` AND ` + versionWasReady + ` AND EXISTS (SELECT 1 FROM process_terminals t
+	WHERE t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id AND t.cause IN ('runtime-exit', 'unhealthy', 'instance-lost', 'startup-timeout'))`
 
 // ListRestartCandidates returns the failed assignments of a node that a
 // restart may replace. The caller decides when.
@@ -44,7 +44,7 @@ func (s *Store) ListRestartCandidates(ctx context.Context, nodeID string) ([]sta
 }
 
 func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]state.ProcessFailure, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, t.recorded_at FROM generations g
+	rows, err := s.db.QueryContext(ctx, `SELECT p.started_at, t.occurred_at, t.recorded_at, p.ever_ready FROM generations g
 		JOIN generation_processes p ON p.scope = g.scope AND p.slot_id = g.slot_id AND p.generation_id = g.id
 		JOIN process_terminals t ON t.scope = g.scope AND t.slot_id = g.slot_id AND t.generation_id = g.id
 		WHERE g.scope = ? AND g.slot_id = ? AND g.origin_version = (SELECT origin_version FROM generations WHERE scope = g.scope AND slot_id = g.slot_id AND id = ?)
@@ -57,10 +57,10 @@ func (s *Store) failuresInARow(ctx context.Context, head state.Generation) ([]st
 	var failures []state.ProcessFailure
 	for rows.Next() {
 		var started, failed, recorded string
-		if err := rows.Scan(&started, &failed, &recorded); err != nil {
+		var failure state.ProcessFailure
+		if err := rows.Scan(&started, &failed, &recorded, &failure.EverReady); err != nil {
 			return nil, fmt.Errorf("read process failure: %w", err)
 		}
-		var failure state.ProcessFailure
 		if failure.StartedAt, err = time.Parse(time.RFC3339Nano, started); err != nil {
 			return nil, fmt.Errorf("read process start: %w", err)
 		}

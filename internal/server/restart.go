@@ -14,8 +14,8 @@ import (
 const (
 	firstRestartDelay = 10 * time.Second
 	maxRestartDelay   = 5 * time.Minute
-	// stableRun is how long a process must run so that its failure starts a new
-	// series instead of prolonging the delay.
+	// stableRun is how long a process that was ready must run so that its failure
+	// starts a new series instead of prolonging the delay.
 	stableRun = 10 * time.Minute
 )
 
@@ -52,7 +52,7 @@ func (w DeployWorker) restartFailed(ctx context.Context, now time.Time) error {
 func restartDelay(failures []state.ProcessFailure) time.Duration {
 	inARow := 0
 	for _, failure := range failures {
-		if failure.FailedAt.Sub(failure.StartedAt) >= stableRun {
+		if failure.EverReady && failure.FailedAt.Sub(failure.StartedAt) >= stableRun {
 			break
 		}
 		inARow++
