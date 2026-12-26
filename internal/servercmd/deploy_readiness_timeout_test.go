@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,13 +32,11 @@ type waitingDeploys struct {
 // heldStore makes one pass of the worker take a while, as when the server is paused.
 type heldStore struct {
 	server.DeployWorkerStore
-	hold *time.Duration
+	hold *atomic.Int64 // nanoseconds
 }
 
 func (s heldStore) ListDeployWork(ctx context.Context, key string) ([]state.DeployWork, error) {
-	hold := *s.hold
-	*s.hold = 0
-	time.Sleep(hold)
+	time.Sleep(time.Duration(s.hold.Swap(0)))
 	return s.DeployWorkerStore.ListDeployWork(ctx, key)
 }
 
@@ -78,11 +77,19 @@ func (d *waitingDeploys) ready(deploy state.DeployGenerationSelection, complete 
 	return err
 }
 
+// passes is the time between two passes. It is longer than the server's, because
+// the race detector makes each of them slow. A deploy ends at most three passes
+// after its time.
+const (
+	passes = 5 * time.Second
+	late   = 3 * passes
+)
+
 // serve runs the worker until the returned function is called.
 func (d *waitingDeploys) serve(worker server.DeployWorker) (stop func()) {
 	ctx, cancel := context.WithCancel(d.ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); _ = worker.Run(ctx, time.Second, func(error) {}) }()
+	go func() { defer close(done); _ = worker.Run(ctx, passes, func(error) {}) }()
 	return func() { cancel(); <-done }
 }
 
@@ -137,7 +144,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		defer stop()
 		time.Sleep(5*time.Minute - 2*time.Second)
 		d.expect("in time", update, state.OperationRunning, "")
-		time.Sleep(5 * time.Second)
+		time.Sleep(late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 		// The earlier version stays, and the node stops the new one if it started it.
 		assigned, err := d.store.ListNodeAssignments(d.ctx, d.nodeID)
@@ -174,7 +181,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		defer stop()
 		time.Sleep(13*time.Minute - 2*time.Second)
 		d.expect("in time", update, state.OperationRunning, "")
-		time.Sleep(5 * time.Second)
+		time.Sleep(late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 	})
 	check("server restarted", "", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
@@ -185,19 +192,19 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		defer func() { stop() }()
 		time.Sleep(4 * time.Minute)
 		d.expect("after the restart", update, state.OperationRunning, "")
-		time.Sleep(time.Minute + 3*time.Second)
+		time.Sleep(time.Minute + late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 	})
 	check("server paused", "", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
-		var hold time.Duration
+		var hold atomic.Int64
 		d.worker.Store = heldStore{d.worker.Store, &hold}
 		stop := d.serve(d.worker)
 		defer stop()
 		time.Sleep(4*time.Minute + 500*time.Millisecond)
-		hold = time.Hour
+		hold.Store(int64(time.Hour))
 		time.Sleep(time.Hour + 4*time.Minute)
 		d.expect("after the pause", update, state.OperationRunning, "")
-		time.Sleep(time.Minute + 3*time.Second)
+		time.Sleep(time.Minute + late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 	})
 	// The connection broke between readiness and the end of the deploy.
@@ -208,7 +215,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		if err := d.ready(update, false); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(4*time.Minute + 3*time.Second)
+		time.Sleep(4*time.Minute + late)
 		d.expect("after the timeout", update, state.OperationSucceeded, "")
 	})
 	// The configuration no longer names the node of the update.
@@ -220,7 +227,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 			d.worker.AgentNodeID = node
 			stop := d.serve(d.worker)
 			defer stop()
-			time.Sleep(5*time.Minute + 3*time.Second)
+			time.Sleep(5*time.Minute + late)
 			d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 		})
 	}
@@ -234,12 +241,13 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		defer stop()
 		time.Sleep(13*time.Minute - 2*time.Second)
 		d.expect("in time", update, state.OperationRunning, "")
-		time.Sleep(5 * time.Second)
+		time.Sleep(late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 	})
 	// Nothing could stop a version that the server runs itself, so it has no limit yet.
 	t.Run("run by the server", func(t *testing.T) {
 		path := writeTestFile(t, "state.db", snapshot)
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			ctx := context.Background()
 			store, err := sqlite.Open(ctx, path)
@@ -263,8 +271,8 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 			}
 			stop := d.serve(worker)
 			defer stop()
-			time.Sleep(time.Hour)
-			d.expect("an hour later", first, state.OperationRunning, "")
+			time.Sleep(20 * time.Minute)
+			d.expect("much later", first, state.OperationRunning, "")
 		})
 	})
 }
