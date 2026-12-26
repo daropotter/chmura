@@ -53,12 +53,6 @@ const (
 	lateChecksKept = time.Hour
 )
 
-// lateChecksFrom is the moment after which checks count as late. It carries the
-// monotonic clock of now, so a later correction of the system clock does not matter.
-func lateChecksFrom(processStartedAt, now time.Time, timeout time.Duration) time.Time {
-	return now.Add(min(max(processStartedAt.Add(timeout).Sub(now), 0), timeout))
-}
-
 func (l *LateChecks) get(instance Instance) time.Duration {
 	if l == nil {
 		return 0
@@ -165,8 +159,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 		stop(err)
 	}()
 	var last probe.Readiness // Written by the readiness worker; read only after Wait.
-	var startedAt, lateFrom time.Time
 	var checkedLate time.Duration
+	var startedAt time.Time
 	select {
 	case <-session.Done():
 	case target := <-targets:
@@ -178,13 +172,12 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			attempt := func(ctx context.Context, check manifest.Probe) error {
 				return s.Network.Run(ctx, target.Network, check)
 			}
-			lateFrom = lateChecksFrom(target.ProcessStartedAt, time.Now(), time.Duration(config.StartupTimeout))
 			checkedLate = s.Late.get(request.Instance)
 			workers.Add(2)
 			go func() {
 				defer workers.Done()
 				signaled := false
-				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: checkedLate}, attempt, func(state probe.Readiness) {
+				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: &checkedLate}, attempt, func(state probe.Readiness) {
 					if session.Err() != nil {
 						return
 					}
@@ -215,8 +208,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 	}
 	if ctx.Err() != nil || last.EverReady || last.StartupFailed {
 		s.Late.forget(request.Instance)
-	} else if spent := time.Since(lateFrom); !lateFrom.IsZero() && spent > 0 {
-		s.Late.set(request.Instance, checkedLate+spent)
+	} else if checkedLate > 0 {
+		s.Late.set(request.Instance, checkedLate)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
