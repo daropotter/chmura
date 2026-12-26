@@ -407,7 +407,7 @@ func TestDurableSupervisionRetainsStartupFailureWithoutRestartOutcome(t *testing
 	pod.Status.ContainerStatuses[1].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
 	store, _, resume := retainedProcess(t, pod.Status.ContainerStatuses[1].State.Running.StartedAt.Time, false)
 	client := observerClient(t, pod, func(w http.ResponseWriter, r *http.Request) { openWatch(w); <-r.Context().Done() })
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var probes atomic.Int32
 	supervisor := k3s.Supervisor{Resolver: k3s.Resolver{Client: client}, Network: probe.Network{DialContext: func(context.Context, string, string) (net.Conn, error) {

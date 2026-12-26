@@ -21,7 +21,7 @@ func TestReadinessHistoryRetainsFirstReadinessButRechecksCurrentState(t *testing
 		updates, done := make(chan probe.Readiness, 8), make(chan error, 1)
 		var attempts atomic.Int32
 		go func() {
-			done <- probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), config, true,
+			done <- probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), config, probe.History{EverReady: true},
 				func(context.Context, manifest.Probe) error { attempts.Add(1); return nil },
 				func(state probe.Readiness) { updates <- state })
 		}()
@@ -56,7 +56,7 @@ func TestReadinessHistoryNeverRearmsStartupTimeout(t *testing.T) {
 		var last probe.Readiness
 		var attempts atomic.Int32
 		go func() {
-			done <- probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), readinessConfig(), true,
+			done <- probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), readinessConfig(), probe.History{EverReady: true},
 				func(context.Context, manifest.Probe) error { attempts.Add(1); return errors.New("still unready") },
 				func(state probe.Readiness) { last = state })
 		}()
@@ -77,30 +77,38 @@ func TestReadinessHistoryNeverRearmsStartupTimeout(t *testing.T) {
 	})
 }
 
+// errSlow stands for a check that uses its whole timeout.
+var errSlow = errors.New("slow")
+
 // Nobody watched the process when its startup deadline passed, so the clock alone
 // does not show that it failed.
 func TestReadinessWithoutHistoryChecksAnExpiredProcessBeforeFailingIt(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		outcomes []error
-		attempts int32
-		ready    bool
+		name      string
+		successes manifest.Threshold
+		outcomes  []error
+		attempts  int32
+		ready     bool
 	}{
-		{"works", []error{nil, nil}, 2, true},
-		{"works after one failure", []error{errors.New("busy"), nil, nil}, 3, true},
-		{"never works", nil, 6, false}, // a seventh may start just as the time ends
+		{"works", 2, []error{nil, nil}, 2, true},
+		{"works after one failure", 2, []error{errors.New("busy"), nil, nil}, 3, true},
+		{"works after one slow failure", 1, []error{errSlow, nil}, 2, true},
+		{"never works", 2, nil, 9, false}, // a tenth may start just as the time ends
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				config := readinessConfig()
-				config.Ready.Successes = 2
+				config.Ready.Successes = tc.successes
 				var last probe.Readiness
 				var attempts atomic.Int32
-				err := probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), config, false,
-					func(context.Context, manifest.Probe) error {
+				err := probe.MonitorReadinessWithHistory(ctx, time.Now().Add(-3*time.Minute), config, probe.History{},
+					func(ctx context.Context, _ manifest.Probe) error {
 						if i := int(attempts.Add(1)) - 1; i < len(tc.outcomes) {
+							if tc.outcomes[i] == errSlow {
+								<-ctx.Done()
+							}
 							return tc.outcomes[i]
 						}
 						return errors.New("not ready")
@@ -126,7 +134,7 @@ func TestReadinessWithHistoryHonorsPreCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	called := false
-	err := probe.MonitorReadinessWithHistory(ctx, time.Now(), readinessConfig(), true,
+	err := probe.MonitorReadinessWithHistory(ctx, time.Now(), readinessConfig(), probe.History{EverReady: true},
 		func(context.Context, manifest.Probe) error { called = true; return nil }, func(probe.Readiness) { called = true })
 	if !errors.Is(err, context.Canceled) || called {
 		t.Fatalf("canceled history monitor: called=%v error=%v", called, err)

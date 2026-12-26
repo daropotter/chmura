@@ -30,41 +30,51 @@ type Readiness struct {
 // Restart rules and process-only readiness are separate concerns.
 func MonitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health,
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness)) error {
-	return MonitorReadinessWithHistory(ctx, processStartedAt, health, false, attempt, onChange)
+	return MonitorReadinessWithHistory(ctx, processStartedAt, health, History{}, attempt, onChange)
+}
+
+// History is what the owner of a process knows from earlier monitors of it.
+type History struct {
+	// EverReady is the known first readiness.
+	EverReady bool
+	// CheckedLate is the time that earlier monitors already spent on a process
+	// after its startup deadline. The next one gets only what is left.
+	CheckedLate time.Duration
 }
 
 // MonitorReadinessWithHistory resumes monitoring with the owner's known first
 // readiness fact for this exact process generation. It never assumes current
 // readiness: streaks start empty and the success threshold must be met again.
-// A true everReady permanently disables the startup deadline. The owner must
+// A true EverReady permanently disables the startup deadline. The owner must
 // preserve this fact across observation gaps and never transfer it to another
 // generation; native readiness flags are not sufficient evidence.
-func MonitorReadinessWithHistory(ctx context.Context, processStartedAt time.Time, health *manifest.Health, everReady bool,
+func MonitorReadinessWithHistory(ctx context.Context, processStartedAt time.Time, health *manifest.Health, history History,
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness)) error {
 	notifications := make(chan struct{})
-	return monitorReadiness(ctx, processStartedAt, health, everReady, attempt, onChange,
+	return monitorReadiness(ctx, processStartedAt, health, history, attempt, onChange,
 		&completion{notify: notifications, ready: notifications})
 }
 
 // startupDeadline is the end of the startup budget, which counts from the process
 // start. A monitor that starts late, for example after its agent was restarted,
 // did not see what the process did meanwhile. It therefore gets at least the time
-// that the required successful checks may take, but never more than a new budget.
-func startupDeadline(processStartedAt, monitoredFrom time.Time, config *manifest.Health) time.Time {
+// that the required successful checks and one failed check may take, but never more
+// than a new budget. Earlier monitors may have used a part of that time.
+func startupDeadline(processStartedAt, monitoredFrom time.Time, checkedLate time.Duration, config *manifest.Health) time.Time {
 	budget := time.Duration(config.StartupTimeout)
 	check := time.Duration(config.Check.Timeout) + time.Duration(config.Check.Interval)
 	grace := budget
-	if check > 0 && time.Duration(config.Ready.Successes) <= budget/check {
-		grace = time.Duration(config.Ready.Successes) * check
+	if check > 0 && time.Duration(config.Ready.Successes) < budget/check {
+		grace = (time.Duration(config.Ready.Successes) + 1) * check
 	}
-	deadline, earliest := processStartedAt.Add(budget), monitoredFrom.Add(grace)
+	deadline, earliest := processStartedAt.Add(budget), monitoredFrom.Add(max(grace-checkedLate, 0))
 	if deadline.Before(earliest) {
 		return earliest
 	}
 	return deadline
 }
 
-func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health, everReady bool,
+func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health, history History,
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness), results *completion) error {
 	if err := contextError(ctx); err != nil {
 		return err
@@ -76,8 +86,8 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	if config.StartupTimeout <= 0 || config.Check.Interval <= 0 || config.Check.Timeout <= 0 || config.Ready.Successes <= 0 || config.Ready.UnreadyFailures <= 0 {
 		return errors.New("readiness timings and thresholds must be positive")
 	}
-	deadline := startupDeadline(processStartedAt, time.Now(), config)
-	state := Readiness{EverReady: everReady}
+	deadline := startupDeadline(processStartedAt, time.Now(), history.CheckedLate, config)
+	state := Readiness{EverReady: history.EverReady}
 	failStartup := func() error {
 		if err := contextError(ctx); err != nil {
 			return err

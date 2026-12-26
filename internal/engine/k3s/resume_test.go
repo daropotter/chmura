@@ -355,7 +355,7 @@ func TestResumeUsesRetainedFirstReadinessForStartupAndHealthy(t *testing.T) {
 			request.Plan = supervisionPlan(app.Listener.Addr().(*net.TCPAddr).Port)
 			request.Plan.Health.Healthy = &manifest.HealthyRule{UnhealthyFailures: 1, Check: &manifest.Probe{HTTP: &manifest.HTTPCheck{Path: "/healthy", Port: "web"}}}
 			client := observerClient(t, pod, func(w http.ResponseWriter, r *http.Request) { openWatch(w); <-r.Context().Done() })
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			var last probe.Readiness
 			err := (k3s.Supervisor{Resolver: k3s.Resolver{Client: client}}).Resume(ctx, store, request, func(value probe.Readiness) { last = value })

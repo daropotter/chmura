@@ -154,11 +154,11 @@ func TestReadinessStartupBudgetStartsAtProcessStart(t *testing.T) {
 	}{
 		{"default", 0, 0, 2 * time.Minute, 0},
 		{"already running", 0, 30 * time.Second, 90 * time.Second, 0},
-		// A late monitor gets the time of the required checks, here of one
-		// attempt of 2s and an interval of 1s, but never more than a new budget.
-		{"about to expire", 0, 119 * time.Second, 3 * time.Second, 0},
-		{"already expired", 0, 3 * time.Minute, 3 * time.Second, 0},
-		{"already expired with more successes", 0, time.Hour, 12 * time.Second, 4},
+		// A late monitor gets the time of the required checks and one more, each
+		// 2s and an interval of 1s, but never more than a new budget.
+		{"about to expire", 0, 119 * time.Second, 6 * time.Second, 0},
+		{"already expired", 0, 3 * time.Minute, 6 * time.Second, 0},
+		{"already expired with more successes", 0, time.Hour, 15 * time.Second, 4},
 		{"budget shorter than the checks", 20 * time.Millisecond, time.Hour, 20 * time.Millisecond, 0},
 		{"more successes than fit in the budget", 0, time.Hour, 2 * time.Minute, math.MaxInt32},
 	} {

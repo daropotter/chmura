@@ -267,7 +267,7 @@ func TestRestoredProcessHistoryRechecksCurrentReadiness(t *testing.T) {
 		config := &manifest.Health{Check: &manifest.Probe{TCP: &manifest.TCPCheck{Port: "web"}, Interval: manifest.Duration(time.Second)}, Ready: manifest.ReadyRule{Successes: 2}}
 		var attempts atomic.Int32
 		var updates []probe.Readiness
-		err := probe.MonitorReadinessWithHistory(ctx, retained.StartedAt, config, retained.EverReady,
+		err := probe.MonitorReadinessWithHistory(ctx, retained.StartedAt, config, probe.History{EverReady: retained.EverReady},
 			func(context.Context, manifest.Probe) error { attempts.Add(1); return nil },
 			func(readiness probe.Readiness) {
 				updates = append(updates, readiness)

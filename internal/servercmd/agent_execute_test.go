@@ -42,6 +42,7 @@ type nodeRuntime struct {
 	exits      atomic.Bool
 	noPatch    atomic.Bool   // the kubeconfig may not patch pods
 	noKubelet  atomic.Bool   // nothing acts on an active deadline
+	watchFor   time.Duration // the API ends every watch after this time, if set
 	clockAhead time.Duration // how far the node's clock is ahead when a process ends
 	mu         sync.Mutex
 	pods       map[string]*corev1.Pod
@@ -196,7 +197,8 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			w.(http.Flusher).Flush()
 			name, seen := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name="), r.URL.Query().Get("resourceVersion")
 			var last *corev1.Pod
-			for r.Context().Err() == nil {
+			began := time.Now()
+			for r.Context().Err() == nil && (runtime.watchFor == 0 || time.Since(began) < runtime.watchFor) {
 				runtime.mu.Lock()
 				pod := runtime.pods[name].DeepCopy()
 				runtime.mu.Unlock()
@@ -537,6 +539,20 @@ func TestAgentChecksAProcessWhoseStartupDeadlinePassedUnwatched(t *testing.T) {
 				t.Fatalf("agents created %d instances, want 1", creates)
 			}
 		})
+	}
+}
+
+// A lost watch starts the checks again, but not the time that they may take.
+func TestLostWatchesDoNotKeepABrokenApplicationRunning(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	runtime.watchFor = 1500 * time.Millisecond
+	runtime.shape = func(pod *corev1.Pod) {
+		pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
+	}
+	deploy := assignDeploy(t, fixture)
+	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
+		t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
 	}
 }
 

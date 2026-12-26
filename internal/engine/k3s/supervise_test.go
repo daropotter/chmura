@@ -293,7 +293,7 @@ func TestSuperviseUsesPriorFirstReadinessForHealthyAndStartup(t *testing.T) {
 			pod := supervisedPod()
 			pod.Status.ContainerStatuses[1].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
 			client := observerClient(t, pod, func(w http.ResponseWriter, r *http.Request) { openWatch(w); <-r.Context().Done() })
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			var last probe.Readiness
 			err := (k3s.Supervisor{Resolver: k3s.Resolver{Client: client}}).Monitor(ctx, k3s.SupervisionRequest{Instance: instance(), Plan: plan, EverReady: prior}, func(state probe.Readiness) { last = state })

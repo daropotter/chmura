@@ -26,6 +26,47 @@ type SupervisionRequest struct {
 type Supervisor struct {
 	Resolver Resolver
 	Network  probe.Network
+	// Late is shared by all monitors of an owner that monitors a process again
+	// after it lost the observation. Without it, a process whose observation is
+	// lost again and again may never fail for its startup deadline.
+	Late *LateChecks
+}
+
+// LateChecks remembers how long processes were checked after their startup
+// deadline. Its zero value is ready to use.
+type LateChecks struct {
+	mu    sync.Mutex
+	spent map[Instance]time.Duration
+}
+
+func (l *LateChecks) get(instance Instance) time.Duration {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.spent[instance]
+}
+
+func (l *LateChecks) add(instance Instance, spent time.Duration) {
+	if l == nil || spent <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.spent == nil {
+		l.spent = make(map[Instance]time.Duration)
+	}
+	l.spent[instance] += spent
+}
+
+func (l *LateChecks) forget(instance Instance) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.spent, instance)
 }
 
 func prepareSupervisionPlan(plan deployment.InstancePlan) (deployment.InstancePlan, error) {
@@ -97,7 +138,7 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 		stop(err)
 	}()
 	var last probe.Readiness // Written by the readiness worker; read only after Wait.
-	var startedAt time.Time
+	var startedAt, lateFrom time.Time
 	select {
 	case <-session.Done():
 	case target := <-targets:
@@ -109,11 +150,15 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			attempt := func(ctx context.Context, check manifest.Probe) error {
 				return s.Network.Run(ctx, target.Network, check)
 			}
+			lateFrom = target.ProcessStartedAt.Add(time.Duration(config.StartupTimeout))
+			if now := time.Now(); lateFrom.Before(now) {
+				lateFrom = now
+			}
 			workers.Add(2)
 			go func() {
 				defer workers.Done()
 				signaled := false
-				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, request.EverReady, attempt, func(state probe.Readiness) {
+				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: s.Late.get(request.Instance)}, attempt, func(state probe.Readiness) {
 					if session.Err() != nil {
 						return
 					}
@@ -141,6 +186,11 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 	if last.Ready {
 		last.Ready = false
 		onChange(last)
+	}
+	if ctx.Err() != nil || last.EverReady || last.StartupFailed {
+		s.Late.forget(request.Instance)
+	} else if !lateFrom.IsZero() {
+		s.Late.add(request.Instance, time.Since(lateFrom))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
