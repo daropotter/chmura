@@ -172,10 +172,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			attempt := func(ctx context.Context, check manifest.Probe) error {
 				return s.Network.Run(ctx, target.Network, check)
 			}
-			lateFrom = target.ProcessStartedAt.Add(time.Duration(config.StartupTimeout))
-			if now := time.Now(); lateFrom.Before(now) {
-				lateFrom = now
-			}
+			// Counted from now, so that a corrected system clock does not matter.
+			lateFrom = time.Now().Add(max(0, time.Until(target.ProcessStartedAt.Add(time.Duration(config.StartupTimeout)))))
 			checkedLate = s.Late.get(request.Instance)
 			workers.Add(2)
 			go func() {

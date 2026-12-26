@@ -38,7 +38,7 @@ func TestReadinessStartupUsesCompletionBeforeNotification(t *testing.T) {
 				// Intercept the scheduler's notification after it records completion.
 				// The monitor cannot receive it until after its startup deadline.
 				notifications, intercepted := make(chan struct{}), make(chan struct{})
-				results := &completion{notify: intercepted, ready: notifications}
+				results := &completion{notify: intercepted, ready: notifications, wall: systemClock}
 				updates, done := make(chan Readiness, 8), make(chan error, 1)
 				go func() {
 					calls := 0

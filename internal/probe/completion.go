@@ -15,7 +15,12 @@ type completion struct {
 	consumed chan struct{}
 	notify   chan<- struct{}
 	ready    <-chan struct{}
+	// wall reads the system clock at a moment. A time service may correct that
+	// clock at any time, unlike the monotonic one that timers use.
+	wall func(time.Time) time.Time
 }
+
+func systemClock(at time.Time) time.Time { return at.Round(0) }
 
 func (c *completion) publish(ctx context.Context, err error) (time.Time, error) {
 	c.mu.Lock()
