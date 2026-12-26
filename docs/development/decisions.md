@@ -437,10 +437,12 @@ process that worked. The same happened after a gap in access to the k3s API.
 - A broken application whose deadline passed unwatched fails up to 14
   seconds after the agent returns with the default values, not at once.
 - The agent remembers how much of this time a process already used, so a watch
-  that keeps breaking does not extend it. Gaps of up to 5 seconds between two
-  watches count as used. After a longer gap the process keeps what was left,
-  because nobody knows what it did. The memory does not survive the agent:
+  that keeps breaking does not extend it. Gaps of up to 2 seconds between two
+  watches count as used, and of one up to 5 seconds a single second. After a
+  longer gap the process keeps what was left, because nobody knows what it did. The memory does not survive the agent:
   every restart allows the time again, and an agent that is restarted more often
   than that does not decide.
-- An agent whose own process is paused across the deadline still decides by the
-  clock.
+- An agent that was itself paused across the deadline checks the process in the
+  same way. It notices a pause of more than 2 seconds. At most one second of
+  each pause counts as used, so an agent that is paused again and again still
+  decides.

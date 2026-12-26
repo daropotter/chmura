@@ -46,18 +46,14 @@ type lateChecks struct {
 
 const (
 	// The owner monitors a process again after a second. Such a short gap counts
-	// as checked, or short watches would extend the time many times over. After a
-	// longer one nobody knows what the process did, so it does not count.
-	lateChecksGap = 5 * time.Second
+	// as checked, or short watches would extend the time many times over. In a
+	// longer one the owner was paused or the runtime did not answer, so only the
+	// second counts, and after more than lateChecksGap nothing.
+	lateChecksRetry = time.Second
+	lateChecksGap   = 5 * time.Second
 	// A process that was not monitored for this long has most likely ended.
 	lateChecksKept = time.Hour
 )
-
-// lateChecksFrom is the moment after which checks count as late. It carries the
-// monotonic clock of now, so a later correction of the system clock does not matter.
-func lateChecksFrom(processStartedAt, now time.Time, timeout time.Duration) time.Time {
-	return now.Add(min(max(processStartedAt.Add(timeout).Sub(now), 0), timeout))
-}
 
 func (l *LateChecks) get(instance Instance) time.Duration {
 	if l == nil {
@@ -66,10 +62,14 @@ func (l *LateChecks) get(instance Instance) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	late, known := l.processes[instance]
-	if gap := time.Since(late.until); known && gap > 0 && gap <= lateChecksGap {
+	switch gap := time.Since(late.until); {
+	case !known || gap <= 0 || gap > lateChecksGap:
+		return late.spent
+	case gap > 2*lateChecksRetry:
+		return late.spent + lateChecksRetry
+	default:
 		return late.spent + gap
 	}
-	return late.spent
 }
 
 // set records the whole time that a process was checked so far.
@@ -165,8 +165,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 		stop(err)
 	}()
 	var last probe.Readiness // Written by the readiness worker; read only after Wait.
-	var startedAt, lateFrom time.Time
 	var checkedLate time.Duration
+	var startedAt time.Time
 	select {
 	case <-session.Done():
 	case target := <-targets:
@@ -178,13 +178,12 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			attempt := func(ctx context.Context, check manifest.Probe) error {
 				return s.Network.Run(ctx, target.Network, check)
 			}
-			lateFrom = lateChecksFrom(target.ProcessStartedAt, time.Now(), time.Duration(config.StartupTimeout))
 			checkedLate = s.Late.get(request.Instance)
 			workers.Add(2)
 			go func() {
 				defer workers.Done()
 				signaled := false
-				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: checkedLate}, attempt, func(state probe.Readiness) {
+				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: &checkedLate}, attempt, func(state probe.Readiness) {
 					if session.Err() != nil {
 						return
 					}
@@ -215,8 +214,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 	}
 	if ctx.Err() != nil || last.EverReady || last.StartupFailed {
 		s.Late.forget(request.Instance)
-	} else if spent := time.Since(lateFrom); !lateFrom.IsZero() && spent > 0 {
-		s.Late.set(request.Instance, checkedLate+spent)
+	} else if checkedLate > 0 {
+		s.Late.set(request.Instance, checkedLate)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

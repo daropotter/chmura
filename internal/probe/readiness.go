@@ -22,7 +22,8 @@ type Readiness struct {
 // MonitorReadiness applies readiness rules to a serial schedule of an explicit
 // validated probe. processStartedAt is a runtime fact, not the monitor's start time.
 // The startup deadline counts from it, except that a process is never failed
-// before this monitor had the time to check it.
+// before this monitor had the time to check it, also after the monitor itself was
+// paused.
 // attempt must honor cancellation and treat its resolved probe as immutable.
 // onChange runs serially for the initial state and changes; it must return
 // promptly and update local state rather than perform blocking outbound I/O.
@@ -37,9 +38,10 @@ func MonitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 type History struct {
 	// EverReady is the known first readiness.
 	EverReady bool
-	// CheckedLate is the time that earlier monitors already spent on a process
-	// after its startup deadline. The next one gets only what is left.
-	CheckedLate time.Duration
+	// CheckedLate, if set, is the time that monitors already spent on the process
+	// after its startup deadline. This one gets only what is left, and adds its
+	// own time before it returns.
+	CheckedLate *time.Duration
 }
 
 // MonitorReadinessWithHistory resumes monitoring with the owner's known first
@@ -65,14 +67,29 @@ type startupLimit struct {
 	// cannot be proven before that clock reaches it.
 	recorded time.Time
 	wall     func(time.Time) time.Time
+
+	// grace is the time that late checks may take, and late what they took so
+	// far. Checks are late once the budget of the process is over by both clocks.
+	// check is the longest time from one to the next.
+	grace, late time.Duration
+	check       time.Duration
+	budgetEnd   time.Time
+	seen        time.Time // when the monitor last showed that it runs
 }
+
+const (
+	// A monitor shows that it runs once per beat. When it did not for longer than
+	// maxBeat, its process or machine was paused.
+	beat    = time.Second
+	maxBeat = 2 * beat
+)
 
 // newStartupLimit ends the startup budget, which counts from the process start.
 // A monitor that starts late, for example after its agent was restarted, did not
 // see what the process did meanwhile. It therefore gets at least the time that
 // the required successful checks and one failed check may take, but never more
 // than a new budget. Earlier monitors may have used a part of that time.
-func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time.Duration, config *manifest.Health, wall func(time.Time) time.Time) startupLimit {
+func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time.Duration, config *manifest.Health, wall func(time.Time) time.Time) *startupLimit {
 	budget := time.Duration(config.StartupTimeout)
 	check := time.Duration(config.Check.Timeout) + time.Duration(config.Check.Interval)
 	grace := budget
@@ -81,12 +98,42 @@ func newStartupLimit(processStartedAt, monitoredFrom time.Time, checkedLate time
 	}
 	recorded := processStartedAt.Round(0).Add(budget)
 	// The system clock may be behind the one that recorded the process start.
-	left := max(min(recorded.Sub(wall(monitoredFrom)), budget), grace-checkedLate, 0)
-	return startupLimit{deadline: monitoredFrom.Add(left), recorded: recorded, wall: wall}
+	budgetEnd := monitoredFrom.Add(max(min(recorded.Sub(wall(monitoredFrom)), budget), 0))
+	limit := &startupLimit{deadline: budgetEnd, recorded: recorded, wall: wall, grace: grace, late: checkedLate, check: check, budgetEnd: budgetEnd, seen: monitoredFrom}
+	limit.allowChecks(monitoredFrom)
+	return limit
+}
+
+// allowChecks leaves a monitor that starts or resumes the time for its checks.
+func (l *startupLimit) allowChecks(from time.Time) {
+	if earliest := from.Add(max(l.grace-l.late, 0)); l.deadline.Before(earliest) {
+		l.deadline = earliest
+	}
+}
+
+// observe records that the monitor runs. After a pause nobody knows what the
+// process did meanwhile, as when a monitor starts late. Of a pause while checks
+// are late only one check counts, or a beat if that is shorter, so a monitor that
+// is paused again and again still decides.
+func (l *startupLimit) observe(at time.Time) {
+	watched := at.Sub(l.seen)
+	if watched <= 0 {
+		return
+	}
+	lateFor := min(at.Sub(l.budgetEnd), l.wall(at).Sub(l.recorded))
+	if watched <= maxBeat {
+		l.late += max(min(watched, lateFor), 0)
+	} else {
+		if lateFor >= watched { // Checks were late before the pause.
+			l.late += min(beat, l.check)
+		}
+		l.allowChecks(at)
+	}
+	l.seen = at
 }
 
 // left is the time that remains at a moment, zero or less once it is over.
-func (l startupLimit) left(at time.Time) time.Duration {
+func (l *startupLimit) left(at time.Time) time.Duration {
 	return max(l.deadline.Sub(at), l.recorded.Sub(l.wall(at)))
 }
 
@@ -102,7 +149,17 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	if config.StartupTimeout <= 0 || config.Check.Interval <= 0 || config.Check.Timeout <= 0 || config.Ready.Successes <= 0 || config.Ready.UnreadyFailures <= 0 {
 		return errors.New("readiness timings and thresholds must be positive")
 	}
-	limit := newStartupLimit(processStartedAt, time.Now(), history.CheckedLate, config, results.wall)
+	var checkedLate time.Duration
+	if history.CheckedLate != nil {
+		checkedLate = *history.CheckedLate
+	}
+	limit := newStartupLimit(processStartedAt, time.Now(), checkedLate, config, results.wall)
+	defer func() {
+		if history.CheckedLate != nil {
+			limit.observe(time.Now())
+			*history.CheckedLate = limit.late
+		}
+	}()
 	state := Readiness{EverReady: history.EverReady}
 	failStartup := func() error {
 		if err := contextError(ctx); err != nil {
@@ -129,10 +186,16 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	defer func() { cancel(); <-done }()
 	timer := time.NewTimer(limit.left(time.Now()))
 	defer timer.Stop()
-	startup := timer.C
-	if state.EverReady {
+	ticker := time.NewTicker(beat)
+	defer ticker.Stop()
+	startup, beats := timer.C, ticker.C
+	disableStartup := func() {
 		timer.Stop()
-		startup = nil
+		ticker.Stop()
+		startup, beats = nil, nil
+	}
+	if state.EverReady {
+		disableStartup()
 	}
 	var successes, failures manifest.Threshold
 	apply := func(result Result) error {
@@ -147,8 +210,7 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 			}
 			if successes == config.Ready.Successes {
 				state.Ready, state.EverReady = true, true
-				timer.Stop()
-				startup = nil
+				disableStartup()
 			}
 		} else {
 			successes = 0
@@ -168,31 +230,32 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 		if err := contextError(ctx); err != nil {
 			return err
 		}
+		deadline := false
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-beats:
 		case <-results.ready:
-			if result, ok := results.take(); ok {
-				if err := apply(result); err != nil {
-					return err
-				}
-			}
 		case <-startup:
-			// Inspect the recorded outcome under the same lock as its timestamp.
-			// Notification delivery may lag completion across the deadline.
-			if result, ok := results.take(); ok {
-				if err := apply(result); err != nil {
-					return err
-				}
-			}
-			if state.EverReady {
-				continue
-			}
-			if left := limit.left(time.Now()); left > 0 {
-				timer.Reset(left)
-				continue
-			}
-			return failStartup()
+			deadline = true
 		}
+		// After a pause any of these may come first, so look for one before every
+		// decision.
+		limit.observe(time.Now())
+		// Inspect the recorded outcome under the same lock as its timestamp.
+		// Notification delivery may lag completion across the deadline.
+		if result, ok := results.take(); ok {
+			if err := apply(result); err != nil {
+				return err
+			}
+		}
+		if !deadline || state.EverReady {
+			continue
+		}
+		if left := limit.left(time.Now()); left > 0 {
+			timer.Reset(left)
+			continue
+		}
+		return failStartup()
 	}
 }

@@ -177,9 +177,9 @@ The configured success threshold must be met before the startup deadline;
 partial success does not disable it. A result completed at or after the deadline
 does not grant first readiness.
 
-If the node's agent was restarted, or could not reach the runtime, when the
-deadline passed, it checks the application before it decides. This takes up to 14
-seconds with the default values and never longer than `startup-timeout` itself.
+If the node's agent was restarted or paused, or could not reach the runtime, when
+the deadline passed, it checks the application before it decides. This takes up to
+14 seconds with the default values and never longer than `startup-timeout` itself.
 
 Declarations may omit these fields. Shared default resolution produces the
 effective parameters before planning, and `deploy --dry-run` shows them.
