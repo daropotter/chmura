@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +130,7 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 	selection := state.DeployGenerationSelection{ProjectID: assignment.GetProjectId(), SlotID: assignment.GetSlotId(),
 		GenerationID: assignment.GetGenerationId(), OperationID: assignment.GetOperationId()}
 	var last string
+	var known state.StartProblem
 	for {
 		err := w.supervisor.RunAssignedDeploy(ctx, store, selection)
 		if err == nil || ctx.Err() != nil {
@@ -138,9 +140,20 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s stopped: %v.\n", selection.SlotID, selection.ProjectID, err)
 			return
 		}
-		if message := err.Error(); message != last {
+		if errors.Is(err, k3s.ErrInstancePreparing) {
+			known = ""
+		}
+		// The text about one start problem stays the same, so only a change is told.
+		// A look that proved nothing is none.
+		if message := err.Error(); message != last && (known == "" || message != k3s.ErrInstanceUnavailable.Error()) {
 			last = message
-			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s is retrying: %v.\n", selection.SlotID, selection.ProjectID, err)
+			var held *k3s.StartProblemError
+			detail := ""
+			if errors.As(err, &held) {
+				known = held.Problem
+				detail = fmt.Sprintf(" The runtime says: %q.", held.Detail)
+			}
+			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s is retrying: %s.%s\n", selection.SlotID, selection.ProjectID, strings.ReplaceAll(message, "\n", "; "), detail)
 		}
 		select {
 		case <-ctx.Done():

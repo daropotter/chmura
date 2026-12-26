@@ -66,12 +66,18 @@ func startAgentConnect(t *testing.T, args ...string) (string, context.CancelFunc
 // connection the agent reports. The channel closes when the agent exits.
 func startAgentConnectLines(t *testing.T, args ...string) (<-chan string, context.CancelFunc, <-chan int) {
 	t.Helper()
+	return startAgentConnectWith(t, io.Discard, args...)
+}
+
+// startAgentConnectWith is startAgentConnectLines for tests that read diagnostics.
+func startAgentConnectWith(t *testing.T, diagnostics io.Writer, args ...string) (<-chan string, context.CancelFunc, <-chan int) {
+	t.Helper()
 	reader, writer := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() {
 		defer writer.Close()
-		done <- agentcmd.Execute(ctx, append([]string{"connect"}, args...), writer, io.Discard)
+		done <- agentcmd.Execute(ctx, append([]string{"connect"}, args...), writer, diagnostics)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -319,4 +325,22 @@ func newFaultProxy(t *testing.T, target string) *faultProxy {
 		}
 	}()
 	return proxy
+}
+
+// syncBuffer collects output that a test reads while the command still runs.
+type syncBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (b *syncBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(data)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
 }

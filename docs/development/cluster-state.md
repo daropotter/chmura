@@ -374,7 +374,41 @@ instance that is lost before its first readiness fails the deploy.
 A node can reject an instance before its container starts, for example when it
 has no room. The agent then deletes that instance and creates it again, at most
 every 10 seconds, until the node accepts it, the deploy misses its readiness
-deadline, or a newer deploy replaces it. The agent says so on standard error.
+deadline, or a newer deploy replaces it.
+
+### Start problems
+
+When an instance does not start its process, the agent reads from the Pod what holds
+it. It says so on standard error once, with the runtime's own text, and again when
+the problem or another error of the attempt changes. The deploy still waits, because a
+registry can come back and an image can be pushed late.
+
+| Problem | What the node proved |
+| --- | --- |
+| `image-not-found` | The registry has no such image or digest. With a registry mirror on the node, only the mirror may have said so. |
+| `image-access-denied` | The registry refused the image. It may not exist, or it may need credentials: Docker Hub and ghcr.io give the same answer for both. A registry can also refuse the address of the node. |
+| `image-platform-mismatch` | The image has no variant for the node's operating system and CPU. |
+| `registry-unreachable` | The node got no connection to the registry, or its name is wrong. |
+| `registry-rate-limited` | The registry refuses more downloads for now. |
+| `image-pull-failed` | The node could not get the image for any other reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. |
+| `insufficient-capacity` | The node has too little free CPU or memory for the instance, or too many instances. |
+| `node-rejected` | The node refused the instance for another reason, for example a full disk. |
+| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. |
+
+The container runtime gives the cause of a failed pull only as text. The agent
+recognizes the texts of k3s v1.34 and v1.35. A text that it does not know is
+`image-pull-failed`, never a guess. The text can use Kubernetes
+terms and name registry addresses, so it stays in the agent's output. The agent
+leaves out the parameters of an address, because they can hold a signature.
+
+No problem means that the node reported none. The image may still be downloading. A
+failure to prepare the network of the instance is only in the events of the Pod. An
+image whose start command does not exist counts as a process that exited
+(`runtime-exit`) without logs. So does an image that was built only for another CPU,
+except that its log usually says `exec format error`.
+
+A problem stays known until the node accepts an instance or its process starts. The
+short time between two attempts does not clear it.
 
 ### Readiness deadline of a deploy
 

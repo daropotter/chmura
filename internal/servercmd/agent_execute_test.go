@@ -41,6 +41,9 @@ type nodeRuntime struct {
 	creates    atomic.Int32
 	exits      atomic.Bool
 	noPatch    atomic.Bool   // the kubeconfig may not patch pods
+	noDelete   atomic.Bool   // the kubeconfig may not delete pods
+	down       atomic.Bool   // the API answers nothing useful
+	attempts   atomic.Int32  // requests to create an instance, which begin each attempt
 	noKubelet  atomic.Bool   // nothing acts on an active deadline
 	watchFor   time.Duration // the API ends every watch after this time, if set
 	clockAhead time.Duration // how far the node's clock is ahead when a process ends
@@ -78,6 +81,30 @@ func (r *nodeRuntime) loseStatus() {
 		pod.ResourceVersion, pod.Status.Phase = pod.ResourceVersion+"1", corev1.PodFailed
 		pod.Status.ContainerStatuses[0].ContainerID = ""
 		pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}}
+		r.pods[name] = pod
+	}
+}
+
+// awaitAttempt waits until the agent has finished an attempt that began after now:
+// the next one ends before the one after it begins.
+func (r *nodeRuntime) awaitAttempt(t *testing.T) {
+	t.Helper()
+	want := r.attempts.Load() + 3
+	for deadline := time.Now().Add(20 * time.Second); r.attempts.Load() < want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent does not try again")
+		}
+	}
+}
+
+// change replaces the status that the runtime reports for every instance.
+func (r *nodeRuntime) change(status func(*corev1.Pod)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, stored := range r.pods {
+		pod := stored.DeepCopy()
+		pod.ResourceVersion += "1"
+		status(pod)
 		r.pods[name] = pod
 	}
 }
@@ -152,7 +179,14 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 		runtime.mu.Lock()
 		stored := runtime.pods[path.Base(r.URL.Path)].DeepCopy()
 		runtime.mu.Unlock()
+		if r.Method == http.MethodPost {
+			defer runtime.attempts.Add(1)
+		}
 		switch {
+		case runtime.down.Load():
+			fail(w, http.StatusServiceUnavailable, metav1.StatusReasonServiceUnavailable, nil)
+		case r.Method == http.MethodDelete && runtime.noDelete.Load():
+			fail(w, http.StatusForbidden, metav1.StatusReasonForbidden, nil)
 		case r.Method == http.MethodPost:
 			body, err := io.ReadAll(r.Body)
 			var pod corev1.Pod
@@ -450,6 +484,86 @@ func TestAgentReplacesARejectedInstance(t *testing.T) {
 	if creates := runtime.creates.Load(); creates != 2 {
 		t.Fatalf("the agent created %d instances, want 2", creates)
 	}
+}
+
+// The registry has no such image at first, and the node words each attempt
+// differently.
+func TestAgentTellsOnceWhyAnApplicationDoesNotStart(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	runtime.shape = func(pod *corev1.Pod) { pod.Status = waitingForImage(pod, "ErrImagePull") }
+	deploy := assignDeploy(t, fixture)
+	deploy.ready.Store(true)
+	var diagnostics syncBuffer
+	lines, _, _ := startAgentConnectWith(t, &diagnostics, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	awaitConnected(t, lines)
+	runtime.awaitAttempt(t)
+	for _, change := range []func(*corev1.Pod){
+		func(pod *corev1.Pod) { pod.Status = waitingForImage(pod, "ImagePullBackOff") },
+		// The runtime has no status for a moment, as between two instances.
+		func(pod *corev1.Pod) { pod.Status = corev1.PodStatus{Phase: corev1.PodPending} },
+		func(pod *corev1.Pod) { pod.Status = waitingForImage(pod, "ErrImagePull") },
+	} {
+		runtime.change(change)
+		runtime.awaitAttempt(t)
+	}
+	output := diagnostics.String()
+	if strings.Count(output, string(state.ImageNotFound)) != 1 || !strings.Contains(output, "failed to resolve reference") {
+		t.Fatalf("the agent must tell the reason and its detail once:\n%s", output)
+	}
+	if strings.Count(output, "is retrying") != 1 {
+		t.Fatalf("a look that proved nothing hides the known reason:\n%s", output)
+	}
+
+	// Each outage is told, and so is what still holds after it.
+	for outage := 1; outage <= 2; outage++ {
+		runtime.down.Store(true)
+		runtime.awaitAttempt(t)
+		runtime.down.Store(false)
+		runtime.awaitAttempt(t)
+		output = strings.TrimSpace(diagnostics.String())
+		if last := output[strings.LastIndex(output, "\n")+1:]; strings.Count(output, "create instance") != outage || !strings.Contains(last, string(state.ImageNotFound)) {
+			t.Fatalf("outage %d and its end are not told:\n%s", outage, output)
+		}
+	}
+	runtime.change(startInstance)
+	deploy.await(t, state.OperationSucceeded)
+}
+
+// A rejected instance never starts, so the agent has to remove it. That it cannot
+// must not hide behind the reason of the rejection.
+func TestAgentTellsThatItCannotReplaceARejectedInstance(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	runtime.noDelete.Store(true)
+	runtime.shape = func(pod *corev1.Pod) {
+		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+		pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OutOfcpu"}
+	}
+	assignDeploy(t, fixture)
+	var diagnostics syncBuffer
+	lines, _, _ := startAgentConnectWith(t, &diagnostics, executorArgs(fixture.agentAddress, fixture, runtime)...)
+	awaitConnected(t, lines)
+	runtime.awaitAttempt(t)
+	runtime.awaitAttempt(t)
+	output := diagnostics.String()
+	if !strings.Contains(output, string(state.InsufficientCapacity)) || strings.Count(output, "retire instance") != 1 {
+		t.Fatalf("the agent must tell once why the instance stays:\n%s", output)
+	}
+}
+
+func waitingForImage(pod *corev1.Pod, reason string) corev1.PodStatus {
+	image := pod.Spec.Containers[0].Image
+	message := fmt.Sprintf("rpc error: code = NotFound desc = failed to pull and unpack image %q: failed to resolve reference %q: %s: not found", image, image, image)
+	if reason == "ImagePullBackOff" {
+		message = fmt.Sprintf("Back-off pulling image %q: ErrImagePull: %s", image, message)
+	}
+	return corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{Name: pod.Spec.Containers[0].Name,
+		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: message}}}}}
+}
+
+// startInstance lets the process of an instance that waited run.
+func startInstance(pod *corev1.Pod) {
+	pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "127.0.0.1", ContainerStatuses: []corev1.ContainerStatus{{Name: pod.Spec.Containers[0].Name,
+		ContainerID: "containerd://" + string(pod.UID), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}}}}}
 }
 
 func TestAgentKeepsWorkingWhileDisconnected(t *testing.T) {
