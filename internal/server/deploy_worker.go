@@ -65,7 +65,7 @@ func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report fu
 	for ctx.Err() == nil {
 		err := w.pass(ctx, clock)
 		if ctx.Err() == nil {
-			if told := reports.next(err); told != nil {
+			for _, told := range reports.next(err) {
 				report(told)
 			}
 		}
@@ -106,13 +106,13 @@ func (w DeployWorker) pass(ctx context.Context, clock *readinessClock) error {
 		}
 		ended, err := w.endOverdue(ctx, item, clock.elapsed(item))
 		if err != nil {
-			failures = append(failures, fmt.Errorf("deploy %s: %w", item.Selection.OperationID, err))
+			failures = append(failures, deployError{item.Selection.OperationID, err})
 		}
 		if ended {
 			continue
 		}
 		if err := w.dispatch(ctx, item); err != nil {
-			failures = append(failures, fmt.Errorf("deploy %s: %w", item.Selection.OperationID, err))
+			failures = append(failures, deployError{item.Selection.OperationID, err})
 		}
 	}
 	if w.AgentNodeID != "" {

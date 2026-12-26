@@ -8,11 +8,20 @@ import (
 	"github.com/daropotter/chmura/internal/engine/k3s"
 )
 
+// deployError is a failure of one deploy in a pass of the worker.
+type deployError struct {
+	operationID string
+	err         error
+}
+
+func (e deployError) Error() string { return "deploy " + e.operationID + ": " + e.err.Error() }
+func (e deployError) Unwrap() error { return e.err }
+
 // passReports picks what is new in the errors of the worker's passes. A deploy that
 // waits fails the same way in each of them, about once a second.
 type passReports struct {
 	contacts *NodeContacts
-	last     string
+	last     map[string]string // what was told last by operation
 }
 
 type toldError struct {
@@ -23,29 +32,49 @@ type toldError struct {
 func (e toldError) Error() string { return e.text }
 func (e toldError) Unwrap() error { return e.error }
 
-// next returns the error to tell, or nil when it is the one that was told last. The
-// runtime's own text about a start problem differs in every attempt, so it is added
-// but does not count as a change.
-func (r *passReports) next(err error) error {
-	if err == nil {
-		r.last = ""
-		return nil
-	}
-	text := strings.ReplaceAll(err.Error(), "\n", "; ")
-	var held *k3s.StartProblemError
-	if errors.As(err, &held) {
-		if text == r.last {
-			return nil
+// next returns the errors of one pass that were not told last, at most one for each
+// deploy and one for everything else.
+func (r *passReports) next(pass error) []error {
+	var order []string
+	failures := make(map[string][]error)
+	for _, err := range separate(pass) {
+		var failed deployError
+		errors.As(err, &failed)
+		if failures[failed.operationID] == nil {
+			order = append(order, failed.operationID)
 		}
-		r.last = text
-		return toldError{err, fmt.Sprintf("%s. The runtime says about the start: %q", text, held.Detail)}
+		failures[failed.operationID] = append(failures[failed.operationID], err)
 	}
-	// Between two instances a look proves nothing, so the known problem of that deploy
-	// still holds. An error of several deploys names no operation here and is told.
-	operationID, unproved := strings.CutSuffix(strings.TrimPrefix(text, "deploy "), ": "+k3s.ErrInstanceUnavailable.Error())
-	if text == r.last || unproved && r.contacts.startProblem(operationID) != "" {
+	last := make(map[string]string)
+	var told []error
+	for _, operationID := range order {
+		err := errors.Join(failures[operationID]...)
+		text := strings.ReplaceAll(err.Error(), "\n", "; ")
+		last[operationID] = r.last[operationID]
+		// Between two instances a look proves nothing, so a known problem still holds.
+		unproved := deployError{operationID, k3s.ErrInstanceUnavailable}.Error()
+		if text == last[operationID] || text == unproved && r.contacts.startProblem(operationID) != "" {
+			continue
+		}
+		last[operationID] = text
+		// The runtime's own text differs in every attempt, so it is no change by itself.
+		var held *k3s.StartProblemError
+		if errors.As(err, &held) {
+			text = fmt.Sprintf("%s. The runtime says about the start: %q", text, held.Detail)
+		}
+		told = append(told, toldError{err, text})
+	}
+	r.last = last
+	return told
+}
+
+// separate returns the errors that one pass joined.
+func separate(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	if err == nil {
 		return nil
 	}
-	r.last = text
-	return toldError{err, text}
+	return []error{err}
 }
