@@ -217,6 +217,10 @@ healthy:
 arrives within `startup-timeout`, the instance is considered failed. That removes
 the need for a separate startup probe.
 
+A check that fails while the node's agent is paused does not count towards
+`unhealthy-failures`; the next one decides. This holds for pauses longer than 2
+seconds, or than the check's `timeout` if that is shorter.
+
 !!! warning "Never kill on a shared dependency"
     The classic mistake is pointing the killer at a dependency: the database
     blips and *every* instance is killed at once — a restart storm exactly when

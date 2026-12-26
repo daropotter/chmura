@@ -439,10 +439,28 @@ process that worked. The same happened after a gap in access to the k3s API.
 - The agent remembers how much of this time a process already used, so a watch
   that keeps breaking does not extend it. Gaps of up to 2 seconds between two
   watches count as used, and of one up to 5 seconds a single second. After a
-  longer gap the process keeps what was left, because nobody knows what it did. The memory does not survive the agent:
-  every restart allows the time again, and an agent that is restarted more often
-  than that does not decide.
+  longer gap the process keeps what was left, because nobody knows what it did.
+  The memory does not survive the agent: every restart allows the time again, and
+  an agent that is restarted more often than that does not decide.
 - An agent that was itself paused across the deadline checks the process in the
   same way. It notices a pause of more than 2 seconds. At most one second of
   each pause counts as used, so an agent that is paused again and again still
   decides.
+
+## A `healthy` check that a pause of the agent interrupted does not count
+
+When the agent's process or machine is paused during a `healthy` check and the
+check fails, the failure is ignored. The next check decides. A pause is noticed
+when it is longer than 2 seconds, or than the check's timeout if that is shorter.
+
+**Why.** The timeout of a check goes on during the pause, so the check failed even
+if the application answered in time. One pause could restart a working application
+with `unhealthy-failures: 1`, and repeated pauses with a higher number.
+
+**Consequences.**
+
+- A broken application is restarted one check later for each pause that hits a
+  check.
+- While every check is interrupted, the `healthy` rule does not restart anything.
+  An exit of the process is still noticed.
+- A shorter pause can still make a check fail that needs most of its timeout.
