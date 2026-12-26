@@ -152,12 +152,13 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		request.Instance, request.SlotID, request.GenerationID = instance, prepared.Plan.ApplicationName+"/0", item.Selection.OperationID
 		if w.AgentNodeID == "" {
 			// The server runs a first version, but it cannot retire a replaced
-			// one. The application may have had another name.
+			// one, or one that is not ready in the declared time. The application
+			// may have had another name.
 			earlier, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
 			if err != nil {
 				return err
 			}
-			if len(earlier) > 0 {
+			if len(earlier) > 0 || prepared.ReadinessDeclared {
 				return w.failPreflight(ctx, item, state.DeployAgentNodeRequired)
 			}
 		}

@@ -385,7 +385,9 @@ other.
 
 `readiness-timeout` is the maximum time to become ready, from the start of the
 deployment and with the time to pull the image. It is 5 minutes, or
-`startup-timeout` plus 3 minutes if that is longer. `stabilization-period` is
+`startup-timeout` plus 3 minutes if that is longer. Declare more for large images on
+a slow link. A declared value must be longer than `startup-timeout`.
+`stabilization-period` is
 how long a batch is watched *after* readiness before moving on. The events that
 end that window in failure are a closed list: the runtime exited, the `healthy`
 rule killed it, readiness was lost after being gained, or readiness never arrived

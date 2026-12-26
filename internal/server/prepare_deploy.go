@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/daropotter/chmura/internal/deployment"
 	"github.com/daropotter/chmura/internal/state"
@@ -15,6 +16,10 @@ type PreparedDeploy struct {
 	Selection        state.RevisionSelection
 	OperationVersion int64
 	Plan             deployment.InstancePlan
+	// ReadinessTimeout is the whole time that the deploy has to become ready, and
+	// ReadinessDeclared tells that the manifest sets it.
+	ReadinessTimeout  time.Duration
+	ReadinessDeclared bool
 }
 
 type pendingDeployReader interface {
@@ -44,8 +49,11 @@ func prepareDeploy(target state.Project, clusterID string, selection state.Revis
 	if err != nil {
 		return PreparedDeploy{}, err
 	}
+	application := project.Applications[plan.ApplicationName]
 	return PreparedDeploy{
-		Project: target, ClusterID: clusterID, Selection: selection, OperationVersion: version, Plan: *plan,
+		ReadinessTimeout:  application.ReadinessTimeout(),
+		ReadinessDeclared: application.Deploy != nil && application.Deploy.Strategy.ReadinessTimeout != 0,
+		Project:           target, ClusterID: clusterID, Selection: selection, OperationVersion: version, Plan: *plan,
 	}, nil
 }
 

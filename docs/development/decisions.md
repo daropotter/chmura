@@ -468,7 +468,8 @@ with `unhealthy-failures: 1`, and repeated pauses with a higher number.
 ## A deploy that does not become ready in time fails
 
 The server fails a deploy with the cause `readiness-timeout` when it is not ready
-within 5 minutes, or within `startup-timeout` plus 3 minutes if that is longer.
+within `readiness-timeout`. The default is 5 minutes, or `startup-timeout` plus 3
+minutes if that is longer.
 
 **Why.** Such a deploy used to stay `running` without end while its node's agent was
 away, and also with a connected agent when the image could not be pulled.
@@ -477,12 +478,13 @@ lost nodes would not cover the second case, and it needs a definition of "online
 
 **Consequences.**
 
-- A large image on a slow link, or a node that is away for longer, costs another
-  deploy.
+- A large image on a slow link needs a longer `readiness-timeout`. A node that is
+  away for longer costs another deploy.
 - A version that became ready while its node was out of contact is stopped if its
   deploy has failed by then. A failed deploy that starts to serve later would be a
   surprise.
 - The time is measured in memory. A restart of the server allows it again, and a
   server that restarts more often than that does not decide.
 - Deploys that the server runs itself are not covered. The server cannot stop their
-  version, and a later deploy would need an agent.
+  version, and a later deploy would need an agent. A declared `readiness-timeout`
+  is refused there, because ignoring it would be silent.
