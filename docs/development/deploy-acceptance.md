@@ -266,17 +266,18 @@ runs both versions until the new one is ready, and then
 failed update leaves the earlier version running. This also works when the
 server itself ran the earlier version, and when the new manifest gives the
 application another name. Without `agent-node-id`, the worker runs only the
-first deployment of a project. A later one fails with the cause
-`agent-node-required` before anything of it runs, and the running version is not
-touched. That includes a deployment that an interrupted server had started but not
-yet given to a node.
+first deployment of a project. A later one, and one that declares a
+`readiness-timeout`, fails with the cause `agent-node-required` before anything of it
+runs, and a running version is not touched. That includes a deployment that an
+interrupted server had started but not yet given to a node.
 
 `node` stays the name of the Kubernetes node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or
 remove the field while a deployment is running. If it is removed, an update that a
-node already has stays with that node, and its agent finishes it as long as the
-server runs with `--agent-listen`, up to the readiness deadline. Until then the server names the node on
-standard error.
+node already has, or a first deployment that declares a `readiness-timeout`, stays
+with that node. Its agent finishes it as long as the server runs with
+`--agent-listen`, up to the readiness deadline. Until then the server names the node
+on standard error.
 
 The worker records `failed` before anything of an accepted deployment runs if the
 configured placement requires a digest that the declaration lacks or the

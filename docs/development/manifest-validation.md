@@ -60,8 +60,11 @@ components](probe-execution.md), which implement attempts, scheduling, readiness
 and healthy decisions. Runtime actions and agent integration remain later
 increments.
 
+`deploy.strategy` accepts only `readiness-timeout`, which must be longer than the
+effective startup timeout. `Application.ReadinessTimeout()` resolves its default.
+
 This is a subset of the [product schema](../reference/manifest.md). Other fields
-(including resources, environment, volumes and endpoints) are
+(including resources, environment, volumes, endpoints and the rest of `deploy`) are
 rejected until their models and validation land in later increments. They are
 never silently ignored. Deployment targets and engine-specific fields have no
 place in the portable manifest.

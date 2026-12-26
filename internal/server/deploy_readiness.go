@@ -12,10 +12,9 @@ import (
 )
 
 const (
-	// A deploy has at least this long to become ready, which includes pulling its
-	// image. A longer startup-timeout keeps its full time after a usual pull.
-	minReadinessTimeout = 5 * time.Minute
-	pullAllowance       = 3 * time.Minute
+	// Agents need this long to reconnect after the server started or was paused:
+	// their longest usual wait and one attempt that gets no answer.
+	reconnectTime = 2 * time.Minute
 	// A longer time between two passes means that the server itself was paused.
 	maxPassGap = 10 * time.Second
 )
@@ -26,6 +25,7 @@ const (
 // time again.
 type readinessClock struct {
 	interval time.Duration // between two passes
+	resumed  time.Time     // when the server started or was last paused
 	last     time.Time
 	seen     map[string]time.Time
 }
@@ -34,6 +34,9 @@ type readinessClock struct {
 func (c *readinessClock) observe(now time.Time, items []state.DeployWork) {
 	// The system clock also counts the time that the machine slept.
 	gap := max(now.Sub(c.last), now.Round(0).Sub(c.last.Round(0)))
+	if gap > c.interval+maxPassGap {
+		c.resumed = now
+	}
 	running := make(map[string]time.Time)
 	for _, item := range items {
 		if item.OperationVersion == item.StartVersion {
@@ -41,7 +44,7 @@ func (c *readinessClock) observe(now time.Time, items []state.DeployWork) {
 		}
 		id := item.Selection.OperationID
 		since, known := c.seen[id]
-		if !known || gap > c.interval+maxPassGap {
+		if !known || since.Before(c.resumed) {
 			since = now
 		}
 		running[id] = since
@@ -49,9 +52,10 @@ func (c *readinessClock) observe(now time.Time, items []state.DeployWork) {
 	c.last, c.seen = now, running
 }
 
+// elapsed is zero for as long as agents may still have to reconnect.
 func (c *readinessClock) elapsed(item state.DeployWork) time.Duration {
 	since, known := c.seen[item.Selection.OperationID]
-	if !known {
+	if !known || c.last.Sub(c.resumed) < reconnectTime {
 		return 0
 	}
 	return c.last.Sub(since)
@@ -61,7 +65,7 @@ func (c *readinessClock) elapsed(item state.DeployWork) time.Duration {
 // it did. It covers the deploys that a node's agent runs, or should run. A version
 // that the server runs itself has no node that could stop it.
 func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, elapsed time.Duration) (bool, error) {
-	if elapsed < minReadinessTimeout {
+	if elapsed == 0 {
 		return false, nil
 	}
 	if w.AgentNodeID == "" {
@@ -73,7 +77,7 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 			return false, err
 		}
 	}
-	timeout, err := w.readinessTimeout(ctx, item)
+	timeout, _, err := w.readinessTimeout(ctx, item)
 	if errors.Is(err, state.ErrConflict) {
 		return true, nil // it has just ended
 	}
@@ -100,31 +104,27 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 	return true, ignoreConflict(err)
 }
 
-// readinessTimeout is the time that a deploy has. An admitted deploy keeps the plan
-// that it was admitted with. Another release may not accept its manifest any more.
-func (w DeployWorker) readinessTimeout(ctx context.Context, item state.DeployWork) (time.Duration, error) {
-	var health manifest.Health
-	if item.GenerationID != "" {
-		instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, deployGeneration(item))
-		if err != nil {
-			return 0, err
-		}
-		health = instance.Plan.Health
-	} else {
-		revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
-		if err != nil {
-			return 0, err
-		}
-		prepared, err := prepareDeploy(item.Project, item.ClusterID, item.Selection, item.StartVersion, revision.Manifest)
-		if errors.Is(err, ErrInvalidDeployManifest) {
-			return minReadinessTimeout, nil // it cannot be admitted either
-		}
-		if err != nil {
-			return 0, err
-		}
-		health = prepared.Plan.Health
+// readinessTimeout is the time that a deploy has, and whether its manifest declares
+// it. Another release of the server may
+// not accept its manifest any more. An admitted deploy then gets the default for the
+// plan that it was admitted with. One that is not cannot run at all.
+func (w DeployWorker) readinessTimeout(ctx context.Context, item state.DeployWork) (timeout time.Duration, declared bool, err error) {
+	revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
+	if err != nil {
+		return 0, false, err
 	}
-	return max(minReadinessTimeout, time.Duration(health.Effective().StartupTimeout)+pullAllowance), nil
+	prepared, err := prepareDeploy(item.Project, item.ClusterID, item.Selection, item.StartVersion, revision.Manifest)
+	if !errors.Is(err, ErrInvalidDeployManifest) {
+		return prepared.ReadinessTimeout, prepared.ReadinessDeclared, err
+	}
+	if item.GenerationID == "" {
+		return manifest.DefaultReadinessTimeout(nil), false, nil
+	}
+	instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, deployGeneration(item))
+	if err != nil {
+		return 0, false, err
+	}
+	return manifest.DefaultReadinessTimeout(&instance.Plan.Health), false, nil
 }
 
 func deployGeneration(item state.DeployWork) state.DeployGenerationSelection {

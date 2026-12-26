@@ -24,6 +24,7 @@ type Application struct {
 	Source Source          `yaml:"source"`
 	Ports  map[string]Port `yaml:"ports,omitempty"`
 	Health *Health         `yaml:"health,omitempty"`
+	Deploy *Deploy         `yaml:"deploy,omitempty"`
 }
 
 // Source selects a prebuilt image or a Dockerfile within a build context.
@@ -91,6 +92,9 @@ func (p Project) validate() error {
 			return err
 		}
 		if err := p.Applications[name].normalizeHealth("applications." + name); err != nil {
+			return err
+		}
+		if err := p.Applications[name].validateDeploy("applications." + name); err != nil {
 			return err
 		}
 	}

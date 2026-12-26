@@ -1,6 +1,7 @@
 package servercmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,12 +49,12 @@ func (s otherRelease) GetRevision(ctx context.Context, space, project, id string
 	return revision, err
 }
 
-func (d *waitingDeploys) submit(version, health string) state.DeployGenerationSelection {
+func (d *waitingDeploys) submit(version, settings string) state.DeployGenerationSelection {
 	d.t.Helper()
 	accepted, _, err := server.SubmitDeploy(d.ctx, d.store, server.DeploySubmission{SpaceID: d.spaceID, ProjectID: d.projectID, IdempotencyKey: version,
 		ExpectedVersion: d.head.Version, ExpectedRevisionID: d.head.RevisionID,
-		Manifest: []byte(fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: 80, protocol: tcp}\n    health:\n%s      check:\n        tcp: {port: web}\n",
-			strings.Repeat(version, 64), health))})
+		Manifest: []byte(fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: 80, protocol: tcp}\n%s",
+			strings.Repeat(version, 64), cmp.Or(settings, "    health: {check: {tcp: {port: web}}}\n")))})
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 	}
 	snapshot := string(content)
 	// check starts with a version that works and an update that nobody runs.
-	check := func(name, health string, then func(*testing.T, *waitingDeploys, state.DeployGenerationSelection, state.DeployGenerationSelection)) {
+	check := func(name, settings string, then func(*testing.T, *waitingDeploys, state.DeployGenerationSelection, state.DeployGenerationSelection)) {
 		t.Run(name, func(t *testing.T) {
 			path := writeTestFile(t, "state.db", snapshot)
 			t.Parallel()
@@ -134,7 +135,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 				if err := errors.Join(worker.RunOnce(ctx), d.ready(first, true)); err != nil {
 					t.Fatal(err)
 				}
-				then(t, d, first, d.submit("b", health))
+				then(t, d, first, d.submit("b", settings))
 			})
 		})
 	}
@@ -176,7 +177,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		time.Sleep(time.Minute)
 		d.expect("ready", update, state.OperationSucceeded, "")
 	})
-	check("long startup-timeout", "      startup-timeout: 10m\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+	check("long startup-timeout", "    health: {check: {tcp: {port: web}}, startup-timeout: 10m}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
 		stop := d.serve(d.worker)
 		defer stop()
 		time.Sleep(13*time.Minute - 2*time.Second)
@@ -218,6 +219,46 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		time.Sleep(4*time.Minute + late)
 		d.expect("after the timeout", update, state.OperationSucceeded, "")
 	})
+	const quick = "    health: {check: {tcp: {port: web}}, startup-timeout: 20s}\n"
+	check("shorter readiness-timeout", quick+"    deploy: {strategy: {readiness-timeout: 3m}}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+		stop := d.serve(d.worker)
+		defer stop()
+		time.Sleep(3*time.Minute - 2*time.Second)
+		d.expect("in time", update, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
+	})
+	check("longer readiness-timeout", "    health: {check: {tcp: {port: web}}}\n    deploy: {strategy: {readiness-timeout: 20m}}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+		stop := d.serve(d.worker)
+		defer stop()
+		time.Sleep(20*time.Minute - 2*time.Second)
+		d.expect("in time", update, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
+	})
+	// Agents may need up to two minutes to reconnect after the server started.
+	check("very short readiness-timeout", quick+"    deploy: {strategy: {readiness-timeout: 30s}}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+		var hold atomic.Int64
+		d.worker.Store = heldStore{d.worker.Store, &hold}
+		stop := d.serve(d.worker)
+		defer stop()
+		time.Sleep(2*time.Minute - 2*time.Second)
+		d.expect("agents reconnect", update, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
+		next := d.submit("c", quick+"    deploy: {strategy: {readiness-timeout: 30s}}\n")
+		time.Sleep(28 * time.Second)
+		d.expect("next in time", next, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("next too late", next, state.OperationFailed, "readiness-timeout")
+		paused := d.submit("d", quick+"    deploy: {strategy: {readiness-timeout: 30s}}\n")
+		time.Sleep(2*passes + 2*time.Second)
+		hold.Store(int64(time.Minute))
+		time.Sleep(time.Minute + 2*time.Minute - 2*time.Second)
+		d.expect("agents reconnect after a pause", paused, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("too late after a pause", paused, state.OperationFailed, "readiness-timeout")
+	})
 	// The configuration no longer names the node of the update.
 	for name, node := range map[string]string{"without a node": "", "with another node": "node_other"} {
 		check("server "+name, "", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
@@ -232,7 +273,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		})
 	}
 	// Another release of the server may not accept the stored manifest.
-	check("unreadable manifest", "      startup-timeout: 10m\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+	check("unreadable manifest", "    health: {check: {tcp: {port: web}}, startup-timeout: 10m}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
 		if err := d.worker.RunOnce(d.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -244,35 +285,51 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		time.Sleep(late)
 		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 	})
-	// Nothing could stop a version that the server runs itself, so it has no limit yet.
-	t.Run("run by the server", func(t *testing.T) {
-		path := writeTestFile(t, "state.db", snapshot)
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			ctx := context.Background()
-			store, err := sqlite.Open(ctx, path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer store.Close()
-			worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			d := &waitingDeploys{t: t, ctx: ctx, store: store, nodeID: fixture.nodeID}
-			d.spaceID, d.projectID, _ = strings.Cut(target, "/")
-			first := d.submit("a", "")
-			if err := worker.RunOnce(ctx); err != nil {
-				t.Fatal(err)
-			}
-			worker.AgentNodeID = ""
-			worker.Runtime = func(context.Context, string) (k3s.Supervisor, error) {
-				return k3s.Supervisor{}, errors.New("no access to the runtime")
-			}
-			stop := d.serve(worker)
-			defer stop()
-			time.Sleep(20 * time.Minute)
-			d.expect("much later", first, state.OperationRunning, "")
+	// Nothing could stop a version that the server runs itself, so it has no limit
+	// yet. One that the manifest declares is never ignored silently.
+	for name, tc := range map[string]struct {
+		settings string
+		admitted bool // by a server that still had the node
+		status   state.OperationStatus
+		cause    string
+	}{
+		"run by the server": {"", true, state.OperationRunning, ""},
+		"declared for a server without a node": {"    health: {check: {tcp: {port: web}}}\n    deploy: {strategy: {readiness-timeout: 10m}}\n",
+			false, state.OperationFailed, "agent-node-required"},
+		"declared before the node was removed": {"    health: {check: {tcp: {port: web}}}\n    deploy: {strategy: {readiness-timeout: 10m}}\n",
+			true, state.OperationFailed, "readiness-timeout"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTestFile(t, "state.db", snapshot)
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx := context.Background()
+				store, err := sqlite.Open(ctx, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := &waitingDeploys{t: t, ctx: ctx, store: store, nodeID: fixture.nodeID}
+				d.spaceID, d.projectID, _ = strings.Cut(target, "/")
+				first := d.submit("a", tc.settings)
+				if tc.admitted {
+					if err := worker.RunOnce(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				worker.AgentNodeID = ""
+				worker.Runtime = func(context.Context, string) (k3s.Supervisor, error) {
+					return k3s.Supervisor{}, errors.New("no access to the runtime")
+				}
+				stop := d.serve(worker)
+				defer stop()
+				time.Sleep(20 * time.Minute)
+				d.expect("much later", first, tc.status, tc.cause)
+			})
 		})
-	})
+	}
 }

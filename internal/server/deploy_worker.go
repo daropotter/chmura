@@ -152,12 +152,13 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		request.Instance, request.SlotID, request.GenerationID = instance, prepared.Plan.ApplicationName+"/0", item.Selection.OperationID
 		if w.AgentNodeID == "" {
 			// The server runs a first version, but it cannot retire a replaced
-			// one. The application may have had another name.
+			// one, or one that is not ready in the declared time. The application
+			// may have had another name.
 			earlier, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
 			if err != nil {
 				return err
 			}
-			if len(earlier) > 0 {
+			if len(earlier) > 0 || prepared.ReadinessDeclared {
 				return w.failPreflight(ctx, item, state.DeployAgentNodeRequired)
 			}
 		}
@@ -176,8 +177,9 @@ func (e waitsForNodeError) Error() string { return string(e) }
 
 // checkNode reports an admitted deploy that this worker cannot finish, because the
 // configuration does not name its node. The node's agent finishes it. A server
-// without a node takes over a project's first deploy, but it cannot retire the
-// version that an update replaces, which may have another name.
+// without a node takes over a project's first deploy, unless it declares a time to
+// become ready. It cannot stop a version that is late, or one that an update
+// replaces, which may have another name.
 func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) error {
 	if w.AgentNodeID != "" && (item.NodeID == "" || item.NodeID == w.AgentNodeID) {
 		return nil
@@ -187,20 +189,25 @@ func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) erro
 		if err != nil {
 			return err
 		}
-		update := admitted.Version > 1
-		if !update {
+		needsNode := admitted.Version > 1
+		if !needsNode {
 			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
 			if err != nil {
 				return err
 			}
-			update = len(slots) > 1
+			needsNode = len(slots) > 1
 		}
-		if !update {
+		if !needsNode {
+			if _, needsNode, err = w.readinessTimeout(ctx, item); err != nil {
+				return err
+			}
+		}
+		if !needsNode {
 			return nil
 		}
 	}
 	if item.NodeID == "" {
-		return waitsForNodeError("the update has no node; set agent-node-id")
+		return waitsForNodeError("the deploy has no node; set agent-node-id")
 	}
 	return waitsForNodeError("the deploy waits for the agent of node " + item.NodeID)
 }

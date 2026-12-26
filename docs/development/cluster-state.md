@@ -372,15 +372,18 @@ deadline, or a newer deploy replaces it. The agent says so on standard error.
 
 ### Readiness deadline of a deploy
 
-A deploy that a node's agent runs, or should run, must become ready within 5
-minutes, or within `startup-timeout` plus 3 minutes if that is longer. Unlike
+A deploy that a node's agent runs, or should run, must become ready within the
+manifest's `deploy.strategy.readiness-timeout`. Without it, the deploy has 5 minutes,
+or `startup-timeout` plus 3 minutes if that is longer. Unlike
 `startup-timeout`, this includes the time before the process starts, so it also ends
 a deploy whose image cannot be pulled or whose agent does not return.
 
 The deploy worker measures the time in memory from the first pass in which it sees
 the deploy running. When the server starts, or was paused for more than about 10
 seconds, every open deploy gets its whole time again. Agents first have to
-reconnect and deliver the reports that waited.
+reconnect and deliver the reports that waited. For the same reason no deploy fails
+in the first 2 minutes, however short its `readiness-timeout` is. An agent with a
+longer `--reconnect-max-delay` than the default may need more.
 
 One transaction then fails the operation with the cause `readiness-timeout`. It
 conflicts if readiness was recorded or a newer deploy was accepted, so a report that
@@ -392,7 +395,10 @@ names is still recorded, because the logs are found by it. If the agent was also
 restarted meanwhile, no report names it, and `chmura logs` finds nothing.
 
 A deploy that the server runs itself has no such deadline yet, because the server
-could not stop the version. A `pending` deploy has none either.
+could not stop the version. If its manifest declares `readiness-timeout`, it fails
+with the cause `agent-node-required` before anything of it runs. If its node was
+removed from the configuration only later, it keeps its deadline. A `pending` deploy
+has no deadline either.
 
 ### Restart of a failed application
 
