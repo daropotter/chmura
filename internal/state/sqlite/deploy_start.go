@@ -31,8 +31,10 @@ const (
 	deployPreflightFailurePrefix = "deploy-preflight-failure:"
 )
 
-// FailPendingDeploy records a verified preflight failure for a current pending
-// deploy. Exact retries recover the failed result even after supersession.
+// FailPendingDeploy records a verified preflight failure for a current deploy
+// that is pending, or that was started but has no admitted generation. Nothing
+// can run for either. Exact retries recover the failed result even after
+// supersession.
 func (s *Store) FailPendingDeploy(ctx context.Context, request state.DeployPreflightFailure) (state.Operation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err

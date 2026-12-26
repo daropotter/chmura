@@ -67,6 +67,12 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 				return state.Generation{}, false, err
 			}
 		}
+		// An earlier release assigned the generation in a second step.
+		if deploy != nil && deploy.NodeID != "" {
+			if _, _, err := assignGeneration(ctx, tx, deploy.NodeID, stored); err != nil {
+				return state.Generation{}, false, err
+			}
+		}
 		head, err := scanGeneration(tx.QueryRowContext(ctx, desiredGenerationQuery, request.Scope, request.SlotID))
 		if err != nil {
 			return state.Generation{}, false, fmt.Errorf("read current generation: %w", err)
@@ -133,6 +139,11 @@ func (s *Store) admitGeneration(ctx context.Context, request state.GenerationReq
 	}
 	if err != nil {
 		return state.Generation{}, false, fmt.Errorf("admit generation: %w", err)
+	}
+	if deploy != nil && deploy.NodeID != "" {
+		if _, _, err := assignGeneration(ctx, tx, deploy.NodeID, generation); err != nil {
+			return state.Generation{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return state.Generation{}, false, fmt.Errorf("commit generation admission: %w", err)

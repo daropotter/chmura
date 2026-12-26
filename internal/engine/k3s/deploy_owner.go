@@ -87,18 +87,18 @@ type deployAdmissionStore interface {
 	AdmitDeployGeneration(context.Context, state.DeployGenerationRequest) (state.Generation, bool, error)
 }
 
-// AdmitDeploy starts the deploy and admits its generation without
-// running it. Repeat the same request on retry.
-func AdmitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest) (state.DeployGenerationSelection, error) {
+// AdmitDeploy starts the deploy, admits its generation and gives it to the node
+// in the same step, without running it. Repeat the same request on retry.
+func AdmitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest, nodeID string) (state.DeployGenerationSelection, error) {
 	intent, err := EncodeDeployGenerationIntent(request.Start.OperationID, request.Instance)
 	if err != nil {
 		return state.DeployGenerationSelection{}, err
 	}
-	admitted, err := admitDeploy(ctx, store, request, intent)
+	admitted, err := admitDeploy(ctx, store, request, nodeID, intent)
 	return admitted.selection, err
 }
 
-func admitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest, intent []byte) (admittedDeploy, error) {
+func admitDeploy(ctx context.Context, store deployAdmissionStore, request DeployOwnerRequest, nodeID string, intent []byte) (admittedDeploy, error) {
 	start := request.Start
 	op, _, err := store.StartDeploy(ctx, start)
 	if err != nil {
@@ -115,7 +115,7 @@ func admitDeploy(ctx context.Context, store deployAdmissionStore, request Deploy
 	selection := state.DeployGenerationSelection{SpaceID: start.SpaceID, ProjectID: start.ProjectID,
 		SlotID: request.SlotID, GenerationID: request.GenerationID, OperationID: start.OperationID}
 	generation, admitted, err := store.AdmitDeployGeneration(ctx, state.DeployGenerationRequest{
-		SpaceID: start.SpaceID, RevisionID: start.RevisionID, RevisionVersion: start.RevisionVersion, OperationVersion: runningVersion,
+		SpaceID: start.SpaceID, RevisionID: start.RevisionID, RevisionVersion: start.RevisionVersion, OperationVersion: runningVersion, NodeID: nodeID,
 		Generation: state.GenerationRequest{Scope: selection.ProjectID, SlotID: selection.SlotID, ID: selection.GenerationID,
 			OperationID: selection.OperationID, IdempotencyKey: "deploy-admit-v1/" + selection.OperationID,
 			ExpectedVersion: request.ReplacedVersion, Intent: intent},
@@ -137,7 +137,7 @@ func admitDeploy(ctx context.Context, store deployAdmissionStore, request Deploy
 }
 
 func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request DeployOwnerRequest, intent []byte) (state.Operation, error) {
-	admitted, err := admitDeploy(ctx, store, request, intent)
+	admitted, err := admitDeploy(ctx, store, request, "", intent)
 	if err != nil {
 		return state.Operation{}, err
 	}

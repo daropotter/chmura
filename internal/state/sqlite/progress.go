@@ -69,7 +69,15 @@ func (s *Store) update(ctx context.Context, request operationUpdate) (state.Oper
 		if err != nil {
 			return state.Operation{}, false, err
 		}
-		current = current && op.Status == state.OperationPending
+		if current && op.Status == state.OperationRunning && pending.keyPrefix == deployPreflightFailurePrefix {
+			var admitted bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations WHERE scope = ? AND operation_id = ?)`, op.Scope, op.ID).Scan(&admitted); err != nil {
+				return state.Operation{}, false, fmt.Errorf("read generation of the started deploy: %w", err)
+			}
+			current = !admitted
+		} else {
+			current = current && op.Status == state.OperationPending
+		}
 		keyHash = pending.keyPrefix + keyHash
 	}
 	if complete := request.complete; complete != nil {

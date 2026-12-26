@@ -116,6 +116,9 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		if err != nil {
 			return err
 		}
+		if err := w.checkNode(ctx, item); err != nil {
+			return err
+		}
 		request.Instance = instance
 	} else {
 		revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
@@ -154,6 +157,37 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 	return err
 }
 
+// checkNode reports an admitted deploy that this worker cannot finish, because the
+// configuration does not name its node. The node's agent finishes it. A server
+// without a node takes over a project's first deploy, but it cannot retire the
+// version that an update replaces, which may have another name.
+func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) error {
+	if w.AgentNodeID != "" && (item.NodeID == "" || item.NodeID == w.AgentNodeID) {
+		return nil
+	}
+	if w.AgentNodeID == "" {
+		admitted, err := w.Store.GetGeneration(ctx, item.Project.ID, item.SlotID, item.GenerationID)
+		if err != nil {
+			return err
+		}
+		update := admitted.Version > 1
+		if !update {
+			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
+			if err != nil {
+				return err
+			}
+			update = len(slots) > 1
+		}
+		if !update {
+			return nil
+		}
+	}
+	if item.NodeID == "" {
+		return errors.New("the update has no node; set agent-node-id")
+	}
+	return fmt.Errorf("the deploy waits for the agent of node %s", item.NodeID)
+}
+
 // execute runs the deploy here, or hands it to the configured agent. Both are
 // idempotent, so every pass may repeat them for a running deploy.
 func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s.DeployOwnerRequest) error {
@@ -161,12 +195,7 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 		if err := w.prepareReplacement(ctx, &request); err != nil {
 			return err
 		}
-		selection, err := k3s.AdmitDeploy(ctx, w.Store, request)
-		if err != nil {
-			return err
-		}
-		_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: selection.ProjectID,
-			SlotID: selection.SlotID, GenerationID: selection.GenerationID})
+		_, err := k3s.AdmitDeploy(ctx, w.Store, request, w.AgentNodeID)
 		return err
 	}
 	supervisor, err := w.Runtime(ctx, clusterID)
@@ -211,7 +240,7 @@ func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.Deplo
 
 func (w DeployWorker) failPreflight(ctx context.Context, item state.DeployWork, cause state.DeployPreflightCause) error {
 	_, _, err := w.Store.FailPendingDeploy(ctx, state.DeployPreflightFailure{
-		SpaceID: item.Project.SpaceID, Selection: item.Selection, OperationVersion: item.StartVersion,
+		SpaceID: item.Project.SpaceID, Selection: item.Selection, OperationVersion: item.OperationVersion,
 		IdempotencyKey: "deploy-preflight-failure-v1", Cause: cause,
 	})
 	return err

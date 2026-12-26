@@ -3,6 +3,7 @@ package servercmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/daropotter/chmura/internal/cli"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/identity"
 	"github.com/daropotter/chmura/internal/server"
 	"github.com/daropotter/chmura/internal/state"
@@ -188,6 +190,285 @@ func TestDeployUpdatesARunningApplication(t *testing.T) {
 	runtime.exits.Store(false)
 	deploy(endpoint, "d", cli.ExitOK)
 	expect("d")
+}
+
+// interruptedStore ends a worker's pass right after one of its steps is recorded,
+// as a server does that is killed there.
+type interruptedStore struct {
+	server.DeployWorkerStore
+	after string
+}
+
+var errInterrupted = errors.New("the server was killed")
+
+func (s interruptedStore) StartDeploy(ctx context.Context, start state.DeployStart) (state.Operation, bool, error) {
+	operation, started, err := s.DeployWorkerStore.StartDeploy(ctx, start)
+	if err == nil && s.after == "start" {
+		err = errInterrupted
+	}
+	return operation, started, err
+}
+
+func (s interruptedStore) AdmitDeployGeneration(ctx context.Context, request state.DeployGenerationRequest) (state.Generation, bool, error) {
+	generation, admitted, err := s.DeployWorkerStore.AdmitDeployGeneration(ctx, request)
+	if err == nil && s.after == "admission" {
+		err = errInterrupted
+	}
+	return generation, admitted, err
+}
+
+// A server that was killed while it gave an update to the node can come back
+// without agent-node-id. The update must end all the same.
+func TestInterruptedUpdateEndsWithoutAgentNode(t *testing.T) {
+	for _, mode := range []struct{ name, after, application string }{
+		{"started", "start", "web"},
+		{"started under another name", "start", "site"},
+		{"admitted", "admission", "web"},
+		{"admitted under another name", "admission", "site"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			fixture.stopServer()
+			awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+			agentConfig, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+			content, err := os.ReadFile(agentConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serverConfig := writeTestFile(t, "server.json", strings.Replace(string(content), fmt.Sprintf(`"agent-node-id":%q`, fixture.nodeID), `"agent-node-id":""`, 1))
+			app := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(app.Close)
+			image := func(version string) string { return "ghcr.io/acme/web@sha256:" + strings.Repeat(version, 64) }
+			manifest := func(application, version string) string {
+				return fmt.Sprintf("version: 1\nname: shop\napplications:\n  %s:\n    source: {image: %s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+					application, image(version), app.Listener.Addr().(*net.TCPAddr).Port)
+			}
+			serve := func(config string) (string, func()) {
+				endpoint, address, stop, done := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+				_, stopAgent, agentDone := startAgentConnect(t, executorArgs(address, fixture, runtime)...)
+				return endpoint, func() {
+					stopAgent()
+					awaitExit(t, agentDone, 130, 5*time.Second, "agent")
+					stop()
+					awaitExit(t, done, 130, 5*time.Second, "server")
+				}
+			}
+			run := func(endpoint string, args ...string) string {
+				t.Helper()
+				var out, diagnostics bytes.Buffer
+				if code := cli.ExecuteContext(ctx, append(args, "--endpoint", endpoint, "--ca-cert", fixture.serverCert), &out, &diagnostics); code != cli.ExitOK {
+					t.Fatalf("%s exited %d: %s", args[0], code, diagnostics.String())
+				}
+				return out.String()
+			}
+			expect := func(version string) {
+				t.Helper()
+				for deadline := time.Now().Add(10 * time.Second); !slices.Equal(runtime.images(), []string{image(version)}); time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("instances run %v, want only %s", runtime.images(), image(version))
+					}
+				}
+			}
+
+			endpoint, stop := serve(agentConfig)
+			run(endpoint, "deploy", target, "--file", writeTestFile(t, "chmura.yaml", manifest("web", "a")))
+			expect("a")
+			stop()
+
+			store, err := sqlite.Open(ctx, fixture.statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { store.Close() })
+			spaceID, projectID, _ := strings.Cut(target, "/")
+			first, err := store.CurrentRevision(ctx, spaceID, projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			update, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{SpaceID: spaceID, ProjectID: projectID, IdempotencyKey: "update",
+				ExpectedVersion: first.Version, ExpectedRevisionID: first.RevisionID, Manifest: []byte(manifest(mode.application, "b"))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, agentConfig, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker.Store = interruptedStore{worker.Store, mode.after}
+			if err := worker.RunOnce(ctx); !errors.Is(err, errInterrupted) {
+				t.Fatalf("the update was not interrupted: %v", err)
+			}
+
+			if mode.after == "admission" {
+				// The server cannot finish it, and says who can.
+				alone, err := configureProjectDeploy(ctx, http.NewServeMux(), store, serverConfig, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := alone.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "agent") {
+					t.Fatalf("an update that waits for an agent does not say so: %v", err)
+				}
+			}
+			endpoint, stop = serve(serverConfig)
+			want, left := `"succeeded"`, "b"
+			if mode.after == "start" {
+				want, left = "agent-node-required", "a"
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				inspected := run(endpoint, "operation", "inspect", update.Operation.ID)
+				if strings.Contains(inspected, want) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the interrupted update did not end with %s: %s", want, inspected)
+				}
+			}
+			expect(left)
+			stop()
+
+			// With the agent node back in the configuration, updates work again.
+			endpoint, _ = serve(agentConfig)
+			run(endpoint, "deploy", target, "--file", writeTestFile(t, "chmura.yaml", manifest(mode.application, "c")))
+			expect("c")
+		})
+	}
+}
+
+// A server whose configuration does not name the node of an admitted update leaves
+// it to that node and says so. It finishes only a project's first deploy itself.
+func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, fixture.nodeID)
+	spaceID, projectID, _ := strings.Cut(target, "/")
+	store, err := sqlite.Open(ctx, fixture.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	withNode, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutNode, otherNode := withNode, withNode
+	withoutNode.AgentNodeID, otherNode.AgentNodeID = "", "node_other"
+
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	var head state.RevisionSelection
+	submit := func(application, version string) string {
+		t.Helper()
+		accepted, _, err := server.SubmitDeploy(ctx, store, server.DeploySubmission{SpaceID: spaceID, ProjectID: projectID, IdempotencyKey: application + version,
+			ExpectedVersion: head.Version, ExpectedRevisionID: head.RevisionID,
+			Manifest: []byte(fmt.Sprintf("version: 1\nname: shop\napplications:\n  %s:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n",
+				application, strings.Repeat(version, 64), app.Listener.Addr().(*net.TCPAddr).Port))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		head = accepted.Selection
+		return accepted.Operation.ID
+	}
+	status := func(id string) state.OperationStatus {
+		t.Helper()
+		operation, err := store.Get(ctx, projectID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return operation.Status
+	}
+	finish := func(id string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); status(id) == state.OperationRunning; time.Sleep(20 * time.Millisecond) {
+			if err := withoutNode.RunOnce(ctx); time.Now().After(deadline) {
+				t.Fatalf("the server does not finish the deploy: %v", err)
+			}
+		}
+		if got := status(id); got != state.OperationSucceeded {
+			t.Fatalf("deploy ended as %s", got)
+		}
+	}
+	leftToNode := func(moment, id string) {
+		t.Helper()
+		for _, worker := range []server.DeployWorker{withoutNode, otherNode} {
+			if err := worker.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), fixture.nodeID) {
+				t.Fatalf("%s: a server with node %q does not name the node of the update: %v", moment, worker.AgentNodeID, err)
+			}
+		}
+		if got := status(id); got != state.OperationRunning {
+			t.Fatalf("%s: update is %s", moment, got)
+		}
+	}
+	admit := func() {
+		t.Helper()
+		if err := withNode.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Nothing has to be retired for a first deploy, so the server takes it over.
+	first := submit("web", "a")
+	admit()
+	finish(first)
+
+	update := submit("web", "b")
+	admit()
+	leftToNode("update", update)
+	serving, err := store.GetProcess(ctx, projectID, "web/0", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RecordProcessTerminal(ctx, state.ProcessTerminalObservation{Scope: projectID, SlotID: "web/0", GenerationID: first, IdempotencyKey: "exit",
+		Identity: serving.Identity, StartedAt: serving.StartedAt, Terminal: state.ProcessTerminal{Cause: state.ProcessExited, OccurredAt: serving.StartedAt, Evidence: []byte("{}")}}); err != nil {
+		t.Fatal(err)
+	}
+	admit()
+	if generation, err := store.CurrentGeneration(ctx, projectID, "web/0"); err != nil || generation.Version != 3 {
+		t.Fatalf("the serving version was not restarted: %+v, %v", generation, err)
+	}
+	leftToNode("serving version restarted", update)
+	renamed := submit("site", "c")
+	admit()
+	leftToNode("another name", renamed)
+
+	// An earlier release admitted a version without giving it a node in the same step.
+	admitWithoutNode := func(application, version string, replaced int64) string {
+		t.Helper()
+		id := submit(application, version)
+		prepared, err := server.PrepareDeploy(ctx, store, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance, err := withoutNode.Place(ctx, prepared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance.Plan = prepared.Plan
+		if _, err := k3s.AdmitDeploy(ctx, store, k3s.DeployOwnerRequest{Start: state.DeployStart{SpaceID: spaceID, ProjectID: projectID, OperationID: id,
+			OperationVersion: prepared.OperationVersion, RevisionID: head.RevisionID, RevisionVersion: head.Version, IdempotencyKey: "deploy-worker-start-v1"},
+			SlotID: application + "/0", GenerationID: id, ReplacedVersion: replaced, Instance: instance}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	for _, update := range []struct {
+		version  string
+		replaced int64
+	}{{"d", 0}, {"e", 1}} { // another name, and then a newer version under that name
+		id := admitWithoutNode("shop", update.version, update.replaced)
+		if err := withoutNode.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "set agent-node-id") {
+			t.Fatalf("update %s without a node does not say what is missing: %v", update.version, err)
+		}
+		if got := status(id); got != state.OperationRunning {
+			t.Fatalf("update %s without a node is %s", update.version, got)
+		}
+		admit()
+		leftToNode("node named again", id)
+	}
 }
 
 func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {

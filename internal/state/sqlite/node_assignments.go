@@ -35,13 +35,26 @@ func (s *Store) assignGeneration(ctx context.Context, request state.AssignGenera
 		return state.NodeAssignment{}, false, fmt.Errorf("begin node assignment: %w", err)
 	}
 	defer tx.Rollback()
+	assignment, created, err := assignGeneration(ctx, tx, request.NodeID, state.Generation{Scope: request.Scope, SlotID: request.SlotID, ID: request.GenerationID})
+	if err != nil || !created {
+		return assignment, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return state.NodeAssignment{}, false, fmt.Errorf("commit node assignment: %w", err)
+	}
+	return assignment, true, nil
+}
+
+// assignGeneration records the assignment of an admitted generation in tx, or
+// returns the one that the node already has.
+func assignGeneration(ctx context.Context, tx *sql.Tx, nodeID string, generation state.Generation) (state.NodeAssignment, bool, error) {
 	read := func() (state.NodeAssignment, error) {
 		return scanNodeAssignment(tx.QueryRowContext(ctx, nodeAssignmentQuery+`WHERE a.scope = ? AND a.slot_id = ? AND a.generation_id = ?`,
-			request.Scope, request.SlotID, request.GenerationID))
+			generation.Scope, generation.SlotID, generation.ID))
 	}
 	prior, err := read()
 	if err == nil {
-		if prior.NodeID != request.NodeID {
+		if prior.NodeID != nodeID {
 			return state.NodeAssignment{}, false, state.ErrConflict
 		}
 		return prior, false, nil
@@ -53,7 +66,7 @@ func (s *Store) assignGeneration(ctx context.Context, request state.AssignGenera
 	err = tx.QueryRowContext(ctx, `SELECT n.cluster_id = s.cluster_id, NOT `+generationIsReplaced+`
 		FROM generations g JOIN projects p ON p.id = g.scope JOIN spaces s ON s.id = p.space_id JOIN nodes n ON n.id = ?
 		WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?`,
-		request.NodeID, request.Scope, request.SlotID, request.GenerationID).Scan(&sameCluster, &current)
+		nodeID, generation.Scope, generation.SlotID, generation.ID).Scan(&sameCluster, &current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return state.NodeAssignment{}, false, state.ErrNotFound
 	}
@@ -65,15 +78,12 @@ func (s *Store) assignGeneration(ctx context.Context, request state.AssignGenera
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO node_assignments (scope, slot_id, generation_id, node_id, version)
 		SELECT ?, ?, ?, ?, COALESCE(MAX(version), 0) + 1 FROM node_assignments WHERE node_id = ?`,
-		request.Scope, request.SlotID, request.GenerationID, request.NodeID, request.NodeID); err != nil {
+		generation.Scope, generation.SlotID, generation.ID, nodeID, nodeID); err != nil {
 		return state.NodeAssignment{}, false, fmt.Errorf("record node assignment: %w", err)
 	}
 	assignment, err := read()
 	if err != nil {
 		return state.NodeAssignment{}, false, fmt.Errorf("read recorded node assignment: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return state.NodeAssignment{}, false, fmt.Errorf("commit node assignment: %w", err)
 	}
 	return assignment, true, nil
 }
