@@ -410,6 +410,11 @@ A problem stays known until the node accepts an instance or its process starts. 
 short time between two attempts does not clear it. `chmura status` shows it for the
 current version and for each earlier one, also when a restart cannot start.
 
+A server that runs the deploy itself reads the same from the Pod and follows the same
+rules. After a restart it learns the problem again with its next attempt. It prints the
+runtime's text on standard error, once for each change, and also creates a rejected
+instance again.
+
 ### Readiness deadline of a deploy
 
 A deploy that a node's agent runs, or should run, must become ready within the

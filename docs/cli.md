@@ -493,10 +493,16 @@ next one, so a new deploy can also be faster when you pushed the image late.
 
 No start problem means that the node reported none, not that there is none. The image
 may still be downloading, the agent may be away, or it may be older than this feature. A
-version that the server runs itself, without `agent-node-id`, shows none yet. A start
-command that does not exist ends as a process that exited (`runtime-exit`) without logs.
-An image that was built only for another CPU ends the same way, and its log usually says
-`exec format error`.
+start command that does not exist ends as a process that exited (`runtime-exit`) without
+logs. An image that was built only for another CPU ends the same way, and its log usually
+says `exec format error`.
+
+A server without `agent-node-id` runs the application itself, so read the output of the
+server instead of an agent's. Such a deploy has no time limit and waits until the problem
+is gone. Solve the problem in place: push the image or make room. Do not deploy a
+corrected version there. The server cannot replace a version without an agent, so it
+refuses the new deploy with the cause `agent-node-required`, and the one that waited is
+canceled all the same. To deploy a corrected version, set `agent-node-id` first.
 
 A start problem next to a `succeeded` deployment belongs to a later restart that cannot
 start. The agent keeps trying without a limit.

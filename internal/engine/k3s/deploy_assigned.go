@@ -58,10 +58,7 @@ func (s Supervisor) RunAssignedDeploy(ctx context.Context, store AssignedDeployS
 			return store.RecordTerminal(ctx, startup.observation)
 		}
 		if err != nil {
-			if _, unbound := store.GetProcess(ctx, selection.ProjectID, selection.SlotID, selection.GenerationID); errors.Is(unbound, state.ErrNotFound) {
-				return errors.Join(err, s.removeRejected(ctx, created.Identity))
-			}
-			return err
+			return s.afterFailedStart(ctx, store, selection, created.Identity, err)
 		}
 	}
 	return s.superviseAssigned(ctx, store, selection, process)

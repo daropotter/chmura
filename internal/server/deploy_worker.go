@@ -44,13 +44,14 @@ type DeployWorker struct {
 	// reports complete it. The worker also restarts that node's failed
 	// applications. Slots and Runtime are unused.
 	AgentNodeID string
-	// Contacts tells what held a deploy that runs out of time. It may be nil.
+	// Contacts tells what held a deploy that runs out of time, and learns what
+	// holds the ones that the server runs itself. It may be nil.
 	Contacts *NodeContacts
 }
 
 // Run repeats dispatch passes at the configured interval, and ends the deploys of
 // a node's agent that do not become ready in time. Report receives pass errors,
-// including recoverable runtime discovery errors. Cancellation stops the active
+// including recoverable runtime discovery errors, but the same one only once. Cancellation stops the active
 // owner and waits for it to return.
 func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report func(error)) error {
 	if err := w.validate(); err != nil {
@@ -60,9 +61,13 @@ func (w DeployWorker) Run(ctx context.Context, interval time.Duration, report fu
 		return errors.New("deploy worker loop requires a positive interval and error reporter")
 	}
 	clock := &readinessClock{interval: interval}
+	reports := passReports{contacts: w.Contacts}
 	for ctx.Err() == nil {
-		if err := w.pass(ctx, clock); err != nil && ctx.Err() == nil {
-			report(err)
+		err := w.pass(ctx, clock)
+		if ctx.Err() == nil {
+			if told := reports.next(err); told != nil {
+				report(told)
+			}
 		}
 		timer := time.NewTimer(interval)
 		select {
@@ -93,6 +98,7 @@ func (w DeployWorker) pass(ctx context.Context, clock *readinessClock) error {
 		return err
 	}
 	clock.observe(time.Now(), items)
+	w.Contacts.keepOwn(items)
 	var failures []error
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
@@ -228,7 +234,8 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 	if err != nil {
 		return err
 	}
-	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, w.Store, request)
+	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, startedStore{w.Store, w.Contacts, request.Start.OperationID}, request)
+	w.Contacts.recordOwn(request.Start.OperationID, err)
 	return err
 }
 
