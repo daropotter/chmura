@@ -336,8 +336,8 @@ func TestInterruptedUpdateEndsWithoutAgentNode(t *testing.T) {
 	}
 }
 
-// A server whose configuration does not name the node of an admitted deploy leaves
-// it to that node and says so, but finishes every deploy that only it can finish.
+// A server whose configuration does not name the node of an admitted update leaves
+// it to that node and says so. It finishes only a project's first deploy itself.
 func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -455,17 +455,20 @@ func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
 		}
 		return id
 	}
-	// It ran a renamed application on the server itself.
-	finish(admitWithoutNode("shop", "d", 0))
-	unassigned := admitWithoutNode("shop", "e", 1)
-	if err := withoutNode.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "set agent-node-id") {
-		t.Fatalf("an update without a node does not say what is missing: %v", err)
+	for _, update := range []struct {
+		version  string
+		replaced int64
+	}{{"d", 0}, {"e", 1}} { // another name, and then a newer version under that name
+		id := admitWithoutNode("shop", update.version, update.replaced)
+		if err := withoutNode.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "set agent-node-id") {
+			t.Fatalf("update %s without a node does not say what is missing: %v", update.version, err)
+		}
+		if got := status(id); got != state.OperationRunning {
+			t.Fatalf("update %s without a node is %s", update.version, got)
+		}
+		admit()
+		leftToNode("node named again", id)
 	}
-	if got := status(unassigned); got != state.OperationRunning {
-		t.Fatalf("update without a node is %s", got)
-	}
-	admit()
-	leftToNode("node named again", unassigned)
 }
 
 func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {

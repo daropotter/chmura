@@ -159,8 +159,8 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 
 // checkNode reports an admitted deploy that this worker cannot finish, because the
 // configuration does not name its node. The node's agent finishes it. A server
-// without a node takes over a first version, but it cannot retire the version that
-// an update replaces, which may have another name.
+// without a node takes over a project's first deploy, but it cannot retire the
+// version that an update replaces, which may have another name.
 func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) error {
 	if w.AgentNodeID != "" && (item.NodeID == "" || item.NodeID == w.AgentNodeID) {
 		return nil
@@ -171,7 +171,7 @@ func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) erro
 			return err
 		}
 		update := admitted.Version > 1
-		if !update && item.NodeID != "" {
+		if !update {
 			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
 			if err != nil {
 				return err
@@ -183,7 +183,7 @@ func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) erro
 		}
 	}
 	if item.NodeID == "" {
-		return errors.New("the update has no node yet; set agent-node-id again")
+		return errors.New("the update has no node; set agent-node-id")
 	}
 	return fmt.Errorf("the deploy waits for the agent of node %s", item.NodeID)
 }
