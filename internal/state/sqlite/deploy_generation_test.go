@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/daropotter/chmura/internal/state"
@@ -153,4 +154,70 @@ func TestAdmitDeployGenerationRejectsSupersededStart(t *testing.T) {
 	if _, err := store.CurrentGeneration(ctx, project.ID, "web/0"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("superseded start changed the slot: %v", err)
 	}
+}
+
+func TestAdmittedDeployHasItsNodeFromTheStart(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t, filepath.Join(t.TempDir(), "state.db"))
+	declaration, _, _ := enrollmentFixture(t, store)
+	project := registeredProject(t, store, "production", "shop")
+	node, neighbor := enrolledNode(t, store, declaration.ClusterID, "a"), enrolledNode(t, store, declaration.ClusterID, "b")
+	start := func(key string, base state.RevisionSelection) state.DeployAcceptance {
+		t.Helper()
+		request := deployRequest(project, key)
+		request.ExpectedVersion, request.ExpectedRevisionID = base.Version, base.RevisionID
+		accepted, _, err := store.AcceptDeploy(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.StartDeploy(ctx, startRequest(project, accepted, "start-"+key)); err != nil {
+			t.Fatal(err)
+		}
+		return accepted
+	}
+	assigned := func(want ...string) {
+		t.Helper()
+		assignments, err := store.ListNodeAssignments(ctx, node.ID)
+		var got []string
+		for _, assignment := range assignments {
+			got = append(got, assignment.Generation.ID)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("node has %v, want %v, error=%v", got, want, err)
+		}
+	}
+
+	first := start("first", state.RevisionSelection{})
+	request := firstDeployGeneration(project, first)
+	request.NodeID = "node_unknown"
+	if _, admitted, err := store.AdmitDeployGeneration(ctx, request); admitted || !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("admission for an unknown node: admitted=%v error=%v", admitted, err)
+	}
+	if generations, err := store.ListCurrentGenerations(ctx, project.ID); err != nil || len(generations) != 0 {
+		t.Fatalf("a generation without its node remained: %+v error=%v", generations, err)
+	}
+	request.NodeID = node.ID
+	for _, created := range []bool{true, false} {
+		if _, admitted, err := store.AdmitDeployGeneration(ctx, request); err != nil || admitted != created {
+			t.Fatalf("admission for a node: admitted=%v, want %v, error=%v", admitted, created, err)
+		}
+		assigned(request.Generation.ID)
+	}
+	request.NodeID = neighbor.ID
+	if _, admitted, err := store.AdmitDeployGeneration(ctx, request); admitted || !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("another node took over: admitted=%v error=%v", admitted, err)
+	}
+
+	// An earlier release could stop between the admission and the assignment.
+	request = firstDeployGeneration(project, start("second", first.Selection))
+	request.Generation.ID, request.Generation.IdempotencyKey, request.Generation.ExpectedVersion = "second-generation", "admit-second", 1
+	if _, admitted, err := store.AdmitDeployGeneration(ctx, request); err != nil || !admitted {
+		t.Fatalf("second admission: admitted=%v error=%v", admitted, err)
+	}
+	assigned()
+	request.NodeID = node.ID
+	if _, admitted, err := store.AdmitDeployGeneration(ctx, request); err != nil || admitted {
+		t.Fatalf("repeated admission: admitted=%v error=%v", admitted, err)
+	}
+	assigned(request.Generation.ID)
 }

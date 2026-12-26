@@ -17,6 +17,10 @@ const deployWorkerStartKey = "deploy-worker-start-v1"
 // placement provider cannot use without a digest.
 var ErrDeployImageDigestRequired = errors.New("deployment requires an image declared by digest")
 
+// errDeployNeedsItsAgent reports an update that was given to a node before the
+// configuration lost it. The server cannot retire the version it replaces.
+var errDeployNeedsItsAgent = errors.New("this update belongs to a node, whose agent finishes it over --agent-listen; if no node has it yet, set agent-node-id again")
+
 type DeployWorkerStore interface {
 	k3s.DeployOwnerStore
 	ListDeployWork(context.Context, string) ([]state.DeployWork, error)
@@ -116,6 +120,18 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 		if err != nil {
 			return err
 		}
+		if w.AgentNodeID == "" {
+			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
+			if err != nil {
+				return err
+			}
+			for _, slot := range slots {
+				// A version replaces one in its own slot, or one under another name.
+				if slot.ID == item.GenerationID && slot.Version > 1 || slot.SlotID != item.SlotID && item.NodeID != "" {
+					return errDeployNeedsItsAgent
+				}
+			}
+		}
 		request.Instance = instance
 	} else {
 		revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
@@ -161,12 +177,7 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 		if err := w.prepareReplacement(ctx, &request); err != nil {
 			return err
 		}
-		selection, err := k3s.AdmitDeploy(ctx, w.Store, request)
-		if err != nil {
-			return err
-		}
-		_, _, err = w.Store.AssignGeneration(ctx, state.AssignGenerationRequest{NodeID: w.AgentNodeID, Scope: selection.ProjectID,
-			SlotID: selection.SlotID, GenerationID: selection.GenerationID})
+		_, err := k3s.AdmitDeploy(ctx, w.Store, request, w.AgentNodeID)
 		return err
 	}
 	supervisor, err := w.Runtime(ctx, clusterID)
@@ -211,7 +222,7 @@ func (w DeployWorker) prepareReplacement(ctx context.Context, request *k3s.Deplo
 
 func (w DeployWorker) failPreflight(ctx context.Context, item state.DeployWork, cause state.DeployPreflightCause) error {
 	_, _, err := w.Store.FailPendingDeploy(ctx, state.DeployPreflightFailure{
-		SpaceID: item.Project.SpaceID, Selection: item.Selection, OperationVersion: item.StartVersion,
+		SpaceID: item.Project.SpaceID, Selection: item.Selection, OperationVersion: item.OperationVersion,
 		IdempotencyKey: "deploy-preflight-failure-v1", Cause: cause,
 	})
 	return err

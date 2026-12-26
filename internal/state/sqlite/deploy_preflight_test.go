@@ -57,9 +57,37 @@ func TestFailPendingDeployChecksCurrentPendingVersionAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failure.Selection, failure.OperationVersion = third.Selection, running.Version
+	// A started deploy fails as long as nothing was admitted for it.
+	failure.Selection, failure.OperationVersion = third.Selection, third.Operation.Version
 	if _, changed, err := store.FailPendingDeploy(ctx, failure); !errors.Is(err, state.ErrConflict) || changed {
-		t.Fatalf("running deploy accepted pending failure: changed=%v error=%v", changed, err)
+		t.Fatalf("started deploy failed at its pending version: changed=%v error=%v", changed, err)
+	}
+	failure.OperationVersion = running.Version
+	if op, changed, err := store.FailPendingDeploy(ctx, failure); err != nil || !changed || op.Status != state.OperationFailed {
+		t.Fatalf("started deploy did not fail: %+v changed=%v error=%v", op, changed, err)
+	}
+	if progress, err := store.GetDeployProgress(ctx, running.ID); err != nil || progress.FailureCause != string(failure.Cause) {
+		t.Fatalf("started deploy does not name its cause: %+v error=%v", progress, err)
+	}
+	if work, err := store.ListDeployWork(ctx, "start"); err != nil || len(work) != 0 {
+		t.Fatalf("failed deploy is still work: %+v error=%v", work, err)
+	}
+
+	next = deployRequest(project, "admitted")
+	next.ExpectedVersion, next.ExpectedRevisionID = third.Selection.Version, third.Selection.RevisionID
+	fourth, _, err := store.AcceptDeploy(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, _, err = store.StartDeploy(ctx, startRequest(project, fourth, "start")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AdmitDeployGeneration(ctx, firstDeployGeneration(project, fourth)); err != nil {
+		t.Fatal(err)
+	}
+	failure.Selection, failure.OperationVersion = fourth.Selection, running.Version
+	if _, changed, err := store.FailPendingDeploy(ctx, failure); !errors.Is(err, state.ErrConflict) || changed {
+		t.Fatalf("admitted deploy accepted a preflight failure: changed=%v error=%v", changed, err)
 	}
 }
 

@@ -173,6 +173,8 @@ when it failed to start. The record is desired state only. Agent sessions delive
 described under [Desired state delivery](#desired-state-delivery). The deploy worker creates
 assignments when its configuration
 [names an agent node](deploy-acceptance.md#serve-a-configured-single-project).
+It assigns a deploy's generation in the transaction that admits it, so an
+interrupted server leaves no version without its node.
 
 ### Retirement of replaced generations
 

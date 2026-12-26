@@ -47,7 +47,7 @@ type DeployStart struct {
 // the project accepted a newer one before it finished.
 const DeploySuperseded = "superseded"
 
-// DeployPreflightCause is a deterministic reason a pending deploy cannot start.
+// DeployPreflightCause is a deterministic reason a deploy cannot be executed.
 type DeployPreflightCause string
 
 const (
@@ -59,7 +59,8 @@ const (
 )
 
 // DeployPreflightFailure selects an accepted deployment that cannot run with
-// the configured executor. The caller authorizes the target and verifies the cause.
+// the configured executor and the operation version to fail. The caller
+// authorizes the target and verifies the cause.
 type DeployPreflightFailure struct {
 	SpaceID          string
 	Selection        RevisionSelection
@@ -70,12 +71,14 @@ type DeployPreflightFailure struct {
 
 // DeployGenerationRequest binds the first generation of a slot to the
 // revision and running version of a guarded deploy. Generation.Intent is the
-// owner's canonical execution input. Generation.ExpectedVersion must be zero.
+// owner's canonical execution input. A NodeID also assigns the generation to that
+// enrolled node, so that an admitted generation never lacks its executor.
 type DeployGenerationRequest struct {
 	SpaceID          string
 	RevisionID       string
 	RevisionVersion  int64
 	OperationVersion int64
+	NodeID           string
 	Generation       GenerationRequest
 }
 
@@ -100,13 +103,17 @@ type DeployCompletion struct {
 }
 
 // DeployWork describes a current accepted deployment that can be dispatched.
-// StartVersion is the original pending operation version used by StartDeploy.
-// SlotID and GenerationID are set together once execution intent is admitted.
+// StartVersion is the original pending operation version used by StartDeploy, and
+// OperationVersion the current one.
+// SlotID and GenerationID are set together once execution intent is admitted, and
+// NodeID once the admitted generation is assigned to a node.
 type DeployWork struct {
-	Project      Project
-	ClusterID    string
-	Selection    RevisionSelection
-	StartVersion int64
-	SlotID       string
-	GenerationID string
+	Project          Project
+	ClusterID        string
+	Selection        RevisionSelection
+	StartVersion     int64
+	OperationVersion int64
+	SlotID           string
+	GenerationID     string
+	NodeID           string
 }
