@@ -333,7 +333,9 @@ Work does not depend on the connection. While the agent is disconnected it
 keeps checking readiness, also when the server has not heard about the process
 yet, because the startup deadline counts from the process start. It sends unanswered reports again in the next
 session. After a restart it continues from the process that the server
-recorded: it does not repeat a deploy that already became ready or failed. The
+recorded: it does not repeat a deploy that already became ready or failed. If the
+startup deadline passed meanwhile, it
+[checks the process first](probe-execution.md#readiness-monitoring). The
 agent saves no work on disk, so after a restart it needs the server.
 
 For each retirement the agent deletes the instance, with its graceful shutdown

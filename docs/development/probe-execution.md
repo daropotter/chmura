@@ -125,7 +125,11 @@ Only the initial snapshot and changes are published; `EverReady` stays true
 after the first acquisition, including when readiness is later lost.
 
 The runtime adapter supplies the actual process start time. The startup budget
-is measured from that fact, so starting the monitor later does not renew it.
+is measured from that fact, so starting the monitor later does not renew it. A
+monitor that starts close to the deadline, or after it, did not see what the
+process did meanwhile, so it checks the process before it decides. It gets the
+time of `ready.successes` checks and one more, each its `timeout` and `interval`,
+and never more than one `startup-timeout`. With the defaults that is 14 seconds.
 The full success threshold must be reached before the startup deadline;
 completion at or after it does not grant first readiness. The deadline is
 disabled permanently after the first acquisition. A startup failure is terminal
@@ -153,7 +157,9 @@ uses `health.check` and `ready`, leaving restart rules independent.
 currently unready with empty streaks and must reacquire the full success
 threshold, but a known first readiness permanently disables the startup deadline.
 Without that history, the original process start time still bounds startup;
-starting a new monitor never renews the budget. The owner must retain the fact
+starting a new monitor adds only the time for the required checks described
+above. The owner passes in how much of that time earlier monitors already used,
+so losing the observation again and again does not add more. The owner must retain the fact
 across observation gaps, bind it to the exact generation, and supply it from
 trusted Chmura history rather than native readiness flags. This function does not
 persist history or resume a generation already declared failed.

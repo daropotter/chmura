@@ -3,6 +3,7 @@ package probe_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -149,16 +150,22 @@ func TestReadinessStartupBudgetStartsAtProcessStart(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
 		timeout, age, remaining time.Duration
+		successes               manifest.Threshold
 	}{
-		{"default", 0, 0, 2 * time.Minute},
-		{"already running", 0, 30 * time.Second, 90 * time.Second},
-		{"override", 20 * time.Millisecond, 5 * time.Millisecond, 15 * time.Millisecond},
-		{"already expired", 0, 3 * time.Minute, 0},
+		{"default", 0, 0, 2 * time.Minute, 0},
+		{"already running", 0, 30 * time.Second, 90 * time.Second, 0},
+		// A late monitor gets the time of the required checks and one more, each
+		// 2s and an interval of 1s, but never more than a new budget.
+		{"about to expire", 0, 119 * time.Second, 6 * time.Second, 0},
+		{"already expired", 0, 3 * time.Minute, 6 * time.Second, 0},
+		{"already expired with more successes", 0, time.Hour, 15 * time.Second, 4},
+		{"budget shorter than the checks", 20 * time.Millisecond, time.Hour, 20 * time.Millisecond, 0},
+		{"more successes than fit in the budget", 0, time.Hour, 2 * time.Minute, math.MaxInt32},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config := readinessConfig()
-				config.StartupTimeout = manifest.Duration(tc.timeout)
+				config.StartupTimeout, config.Ready.Successes = manifest.Duration(tc.timeout), tc.successes
 				started := time.Now()
 				var calls atomic.Int32
 				var last probe.Readiness
@@ -170,11 +177,8 @@ func TestReadinessStartupBudgetStartsAtProcessStart(t *testing.T) {
 				if !errors.Is(err, probe.ErrStartupTimeout) || time.Since(started) != tc.remaining {
 					t.Fatalf("startup result: error=%v duration=%v, want %v", err, time.Since(started), tc.remaining)
 				}
-				if !last.StartupFailed || last.Ready || last.EverReady {
-					t.Fatalf("startup state = %#v", last)
-				}
-				if tc.remaining == 0 && calls.Load() != 0 {
-					t.Fatal("expired startup budget started a probe")
+				if !last.StartupFailed || last.Ready || last.EverReady || calls.Load() == 0 {
+					t.Fatalf("startup state = %#v after %d checks", last, calls.Load())
 				}
 			})
 		})

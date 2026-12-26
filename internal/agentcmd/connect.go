@@ -67,7 +67,7 @@ func newConnectCmd() *cobra.Command {
 				if err != nil {
 					return &usageError{err}
 				}
-				supervisor = &k3s.Supervisor{Resolver: k3s.Resolver{Client: client}}
+				supervisor = &k3s.Supervisor{Resolver: k3s.Resolver{Client: client}, Late: &k3s.LateChecks{}}
 			}
 			ctx, stop := context.WithCancel(cmd.Context())
 			diagnostics := &lockedWriter{writer: cmd.ErrOrStderr()}

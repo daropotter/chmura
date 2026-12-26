@@ -42,6 +42,7 @@ type nodeRuntime struct {
 	exits      atomic.Bool
 	noPatch    atomic.Bool   // the kubeconfig may not patch pods
 	noKubelet  atomic.Bool   // nothing acts on an active deadline
+	watchFor   time.Duration // the API ends every watch after this time, if set
 	clockAhead time.Duration // how far the node's clock is ahead when a process ends
 	mu         sync.Mutex
 	pods       map[string]*corev1.Pod
@@ -196,7 +197,8 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 			w.(http.Flusher).Flush()
 			name, seen := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name="), r.URL.Query().Get("resourceVersion")
 			var last *corev1.Pod
-			for r.Context().Err() == nil {
+			began := time.Now()
+			for r.Context().Err() == nil && (runtime.watchFor == 0 || time.Since(began) < runtime.watchFor) {
 				runtime.mu.Lock()
 				pod := runtime.pods[name].DeepCopy()
 				runtime.mu.Unlock()
@@ -496,6 +498,67 @@ func TestAgentContinuesUnfinishedWorkAfterARestart(t *testing.T) {
 	deploy.await(t, state.OperationSucceeded)
 	if creates := runtime.creates.Load(); creates != 1 {
 		t.Fatalf("agents created %d instances, want 1", creates)
+	}
+}
+
+// The startup deadline passes while no agent watches. The next agent checks the
+// process before it decides.
+func TestAgentChecksAProcessWhoseStartupDeadlinePassedUnwatched(t *testing.T) {
+	for _, mode := range []struct {
+		name  string
+		ready bool
+		want  state.OperationStatus
+	}{{"working", true, state.OperationSucceeded}, {"broken", false, state.OperationFailed}} {
+		t.Run(mode.name, func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			// Three seconds are left of the default startup-timeout.
+			runtime.shape = func(pod *corev1.Pod) {
+				pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(3*time.Second - 2*time.Minute))
+			}
+			deploy := assignDeploy(t, fixture)
+			_, stop, done := startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			var process state.Process
+			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				var err error
+				if process, err = deploy.store.GetProcess(context.Background(), deploy.projectID, "web/0", deploy.operation); err == nil {
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatalf("agent did not report the process: %v", err)
+				}
+			}
+			stop()
+			awaitExit(t, done, 130, 5*time.Second, "canceled agent")
+			deploy.ready.Store(mode.ready)
+			time.Sleep(time.Until(process.StartedAt.Add(2*time.Minute + 100*time.Millisecond)))
+			startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			operation := deploy.await(t, mode.want)
+			if !mode.ready && !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
+				t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+			}
+			if creates := runtime.creates.Load(); creates != 1 {
+				t.Fatalf("agents created %d instances, want 1", creates)
+			}
+		})
+	}
+}
+
+// A lost watch starts the checks again, but not the time that they may take.
+func TestLostWatchesDoNotKeepABrokenApplicationRunning(t *testing.T) {
+	// The checks may take 4.1 seconds. The agent watches again after one second,
+	// so most of the time passes between the short watches.
+	for _, watchFor := range []time.Duration{1500 * time.Millisecond, 200 * time.Millisecond} {
+		t.Run(watchFor.String(), func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			runtime.watchFor = watchFor
+			runtime.shape = func(pod *corev1.Pod) {
+				pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
+			}
+			deploy := assignDeploy(t, fixture)
+			startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
+				t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+			}
+		})
 	}
 }
 

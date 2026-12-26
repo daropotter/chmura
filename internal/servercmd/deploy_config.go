@@ -90,7 +90,7 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 	if err != nil {
 		return server.DeployWorker{}, fmt.Errorf("configure deploy runtime: %w", err)
 	}
-	resolver := k3s.Resolver{Client: client}
+	resolver, late := k3s.Resolver{Client: client}, &k3s.LateChecks{}
 	server.RegisterProjectLogsRoute(mux, database, project, resolver)
 	return server.DeployWorker{
 		Store:       projectDeployStore{Store: database, project: project},
@@ -100,7 +100,7 @@ func configureProjectDeploy(ctx context.Context, mux *http.ServeMux, database *s
 			if clusterID != space.ClusterID {
 				return k3s.Supervisor{}, state.ErrConflict
 			}
-			return k3s.Supervisor{Resolver: resolver}, nil
+			return k3s.Supervisor{Resolver: resolver, Late: late}, nil
 		},
 		Place: func(_ context.Context, prepared server.PreparedDeploy) (k3s.InstanceRequest, error) {
 			image, err := reference.ParseNormalizedNamed(prepared.Plan.Image)
