@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,15 @@ func TestAnOverdueDeployRecordsWhyItDidNotStart(t *testing.T) {
 				t.Fatalf("recorded %q, want %q", failed.StartProblem, test.want)
 			}
 		})
+	}
+}
+
+func TestAnAcceptedInstanceEndsTheOwnProblem(t *testing.T) {
+	contacts := &NodeContacts{}
+	contacts.recordOwn("op_web", &k3s.StartProblemError{Problem: state.InsufficientCapacity})
+	contacts.recordOwn("op_web", fmt.Errorf("bind the process: %w", k3s.ErrInstancePreparing))
+	if got := contacts.startProblem("op_web"); got != "" {
+		t.Fatalf("the node prepares a new instance, but %q still shows", got)
 	}
 }
 
