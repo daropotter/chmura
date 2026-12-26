@@ -450,7 +450,8 @@ process that worked. The same happened after a gap in access to the k3s API.
 ## A `healthy` check that a pause of the agent interrupted does not count
 
 When the agent's process or machine is paused during a `healthy` check and the
-check fails, the failure is ignored. The next check decides.
+check fails, the failure is ignored. The next check decides. A pause is noticed
+when it is longer than 2 seconds, or than the check's timeout if that is shorter.
 
 **Why.** The timeout of a check goes on during the pause, so the check failed even
 if the application answered in time. One pause could restart a working application
@@ -462,3 +463,4 @@ with `unhealthy-failures: 1`, and repeated pauses with a higher number.
   check.
 - While every check is interrupted, the `healthy` rule does not restart anything.
   An exit of the process is still noticed.
+- A shorter pause can still make a check fail that needs most of its timeout.
