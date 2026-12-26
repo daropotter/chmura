@@ -435,23 +435,37 @@ func TestServerLeavesAnUpdateToItsNode(t *testing.T) {
 	admit()
 	leftToNode("another name", renamed)
 
-	// An earlier release ran a renamed application on the server itself.
-	old := submit("shop", "d")
-	prepared, err := server.PrepareDeploy(ctx, store, old)
-	if err != nil {
-		t.Fatal(err)
+	// An earlier release admitted a version without giving it a node in the same step.
+	admitWithoutNode := func(application, version string, replaced int64) string {
+		t.Helper()
+		id := submit(application, version)
+		prepared, err := server.PrepareDeploy(ctx, store, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance, err := withoutNode.Place(ctx, prepared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance.Plan = prepared.Plan
+		if _, err := k3s.AdmitDeploy(ctx, store, k3s.DeployOwnerRequest{Start: state.DeployStart{SpaceID: spaceID, ProjectID: projectID, OperationID: id,
+			OperationVersion: prepared.OperationVersion, RevisionID: head.RevisionID, RevisionVersion: head.Version, IdempotencyKey: "deploy-worker-start-v1"},
+			SlotID: application + "/0", GenerationID: id, ReplacedVersion: replaced, Instance: instance}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	instance, err := withoutNode.Place(ctx, prepared)
-	if err != nil {
-		t.Fatal(err)
+	// It ran a renamed application on the server itself.
+	finish(admitWithoutNode("shop", "d", 0))
+	unassigned := admitWithoutNode("shop", "e", 1)
+	if err := withoutNode.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "set agent-node-id") {
+		t.Fatalf("an update without a node does not say what is missing: %v", err)
 	}
-	instance.Plan = prepared.Plan
-	if _, err := k3s.AdmitDeploy(ctx, store, k3s.DeployOwnerRequest{Start: state.DeployStart{SpaceID: spaceID, ProjectID: projectID, OperationID: old,
-		OperationVersion: prepared.OperationVersion, RevisionID: head.RevisionID, RevisionVersion: head.Version, IdempotencyKey: "deploy-worker-start-v1"},
-		SlotID: "shop/0", GenerationID: old, Instance: instance}, ""); err != nil {
-		t.Fatal(err)
+	if got := status(unassigned); got != state.OperationRunning {
+		t.Fatalf("update without a node is %s", got)
 	}
-	finish(old)
+	admit()
+	leftToNode("node named again", unassigned)
 }
 
 func TestNewerDeployEndsTheOneItSupersedes(t *testing.T) {
