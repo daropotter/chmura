@@ -16,9 +16,10 @@ import (
 
 const operationStreamIdleTimeout = 45 * time.Second
 
-// WatchOperation calls visit for each snapshot and returns the terminal one.
+// WatchOperation calls visit for each snapshot and returns the terminal one. It calls
+// problem, unless that is nil, when what holds a running deploy changes.
 // The caller's context bounds the watch. An early disconnect returns an error.
-func (c *Client) WatchOperation(ctx context.Context, id, token string, visit func(api.OperationSnapshot) error) (api.OperationSnapshot, error) {
+func (c *Client) WatchOperation(ctx context.Context, id, token string, visit func(api.OperationSnapshot) error, problem func(string) error) (api.OperationSnapshot, error) {
 	if !api.ValidOperationID(id) {
 		return api.OperationSnapshot{}, errors.New("invalid operation ID")
 	}
@@ -51,10 +52,10 @@ func (c *Client) WatchOperation(ctx context.Context, id, token string, visit fun
 		return api.OperationSnapshot{}, errors.New("operation watch must return an event stream")
 	}
 	timer.Reset(c.operationIdleTimeout)
-	return readOperationEvents(ctx, response.Body, id, timer, c.operationIdleTimeout, visit)
+	return readOperationEvents(ctx, response.Body, id, timer, c.operationIdleTimeout, visit, problem)
 }
 
-func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *time.Timer, idleTimeout time.Duration, visit func(api.OperationSnapshot) error) (api.OperationSnapshot, error) {
+func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *time.Timer, idleTimeout time.Duration, visit func(api.OperationSnapshot) error, problem func(string) error) (api.OperationSnapshot, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(nil, maxResponseBytes+len("data: \r\n"))
 	var event string
@@ -78,6 +79,15 @@ func readOperationEvents(ctx context.Context, body io.Reader, id string, timer *
 			continue
 		}
 		timer.Reset(idleTimeout)
+		if event == "start-problem" && problem != nil {
+			var change api.StartProblemEvent
+			if err := json.Unmarshal([]byte(data.String()), &change); err != nil {
+				return api.OperationSnapshot{}, errors.New("invalid start problem in event stream")
+			}
+			if err := problem(change.StartProblem); err != nil {
+				return api.OperationSnapshot{}, err
+			}
+		}
 		if event == "operation" {
 			var snapshot api.OperationSnapshot
 			if err := json.Unmarshal([]byte(data.String()), &snapshot); err != nil || !validOperationSnapshot(snapshot, id) || snapshot.Version <= lastVersion {

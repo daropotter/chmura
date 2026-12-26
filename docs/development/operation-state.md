@@ -119,6 +119,12 @@ pending operation, or a running one that has no admitted generation yet. Accepti
 are still open in the same transaction, with the cause `superseded`. Intent, raw terminal results, and internal operations remain
 private.
 
+`start-problem` tells [what keeps the process from
+starting](../cli.md#why-an-application-does-not-start). While the deploy runs, it is what
+the node reported last. It is not part of the recorded progress, so it changes without a
+new `version`. After the cause `readiness-timeout` it is the recorded last one, if no
+process had started. It explains a failure but is no `failure-cause`.
+
 Missing or invalid credentials return `401` with a Bearer challenge. Unknown
 IDs and internal operations return `404` after authentication.
 
@@ -131,6 +137,12 @@ The Go client's `Operation` method reads this snapshot. The CLI uses it for
 accepted operation IDs as the snapshot endpoint. A successful response is
 `text/event-stream` with `Cache-Control: no-store`. Each `operation` event
 contains the snapshot as JSON in its `data` field.
+
+While the operation runs, that snapshot has no `start-problem`. A `start-problem` event
+follows it, if the node reported one, as `{"start-problem":"image-not-found"}`. It holds
+until the next such event or the last snapshot. An empty object means that the node no
+longer reports a problem. The server looks every 500 ms, so it can skip a short change.
+Clients must skip event types that they do not know.
 
 The server sends the current snapshot when the stream opens, then reads durable
 progress every 500 ms and sends a new snapshot when its version advances.

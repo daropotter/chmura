@@ -319,7 +319,9 @@ restart, whose process does not start. The CLI prints it as `Start problem:` wit
 short explanation. [Why an application does not
 start](../cli.md#why-an-application-does-not-start) lists the values. The field is absent when a process is
 recorded, when the node reported no problem, and when the server runs the deploy
-itself. It can appear next to a `succeeded` deployment. A later restart then cannot
+itself. After a deploy ran out of time, `operation` has the `start-problem` that the
+failure recorded instead. A late report can still name a process, and then the CLI no
+longer prints it. Otherwise it prints `Last start problem:`. It can appear next to a `succeeded` deployment. A later restart then cannot
 start, and the agent keeps trying without a limit. While the agent is away the value
 is as old as the last contact.
 

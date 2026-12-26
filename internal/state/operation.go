@@ -41,12 +41,14 @@ type Operation struct {
 }
 
 // OperationProgress is the recorded status, version and public failure cause of an operation.
+// StartProblem is what held the application when a deploy ran out of time, if known.
 type OperationProgress struct {
 	ID           string
 	Kind         string
 	Status       OperationStatus
 	Version      int64
 	FailureCause string
+	StartProblem StartProblem
 }
 
 // OperationUpdate records one owner-authorized transition. Its opaque key is

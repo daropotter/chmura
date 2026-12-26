@@ -10,8 +10,12 @@ import (
 )
 
 func (h *slotHistory) unready(version int64) (state.Operation, bool, error) {
+	return h.unreadyWith(version, "")
+}
+
+func (h *slotHistory) unreadyWith(version int64, problem state.StartProblem) (state.Operation, bool, error) {
 	return h.store.FailUnreadyDeploy(context.Background(), state.UnreadyDeploy{SpaceID: h.project.SpaceID, Selection: h.last,
-		OperationVersion: version, IdempotencyKey: "timeout"})
+		OperationVersion: version, IdempotencyKey: "timeout", StartProblem: problem})
 }
 
 func (h *slotHistory) refused(moment string, err error) {
@@ -84,4 +88,31 @@ func TestUnreadyDeployConflictsWithWhatWasFaster(t *testing.T) {
 	_, _, err = h.unready(2)
 	h.refused("a newer deploy", err)
 	h.expect("newer deploy", []string{"one", "three"}, []string{"two"}, nil)
+}
+
+func TestUnreadyDeployKeepsWhyItDidNotStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	h := newSlotHistory(t, path)
+	h.deploySlot("web/0", "one")
+	for _, first := range []bool{true, false} {
+		if _, changed, err := h.unreadyWith(2, state.ImageNotFound); err != nil || changed != first {
+			t.Fatalf("fail the deploy: changed=%v error=%v", changed, err)
+		}
+	}
+	_, _, err := h.unreadyWith(2, state.NodeRejected)
+	h.refused("another reason for the same failure", err)
+	progress, err := h.store.GetDeployProgress(context.Background(), h.last.OperationID)
+	if err != nil || progress.FailureCause != state.DeployReadinessTimeout || progress.StartProblem != state.ImageNotFound {
+		t.Fatalf("recorded failure: %+v, %v", progress, err)
+	}
+	status, err := h.store.GetProjectDeployStatus(context.Background(), h.project.SpaceID, h.project.ID)
+	if err != nil || status.Operation.StartProblem != state.ImageNotFound {
+		t.Fatalf("status of the failure: %+v, %v", status.Operation, err)
+	}
+	// The result can come from a newer server.
+	h.deploySlot("web/0", "two")
+	h.must(func() error { _, _, err := h.unreadyWith(2, "something-new"); return err }())
+	if progress, err = h.store.GetDeployProgress(context.Background(), h.last.OperationID); err != nil || progress.StartProblem != "" {
+		t.Fatalf("an unknown reason became public: %+v, %v", progress, err)
+	}
 }

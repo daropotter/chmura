@@ -57,15 +57,16 @@ func (s *Store) FailPendingDeploy(ctx context.Context, request state.DeployPrefl
 
 // FailUnreadyDeploy records that a current running deploy did not become ready in
 // time. It conflicts if readiness was ever recorded. The version must then stop,
-// so later facts about it conflict. Exact retries recover the failed result even
-// after supersession.
+// so later facts about it conflict. Exact retries, with the same start problem,
+// recover the failed result even after supersession.
 func (s *Store) FailUnreadyDeploy(ctx context.Context, request state.UnreadyDeploy) (state.Operation, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return state.Operation{}, false, err
 	}
 	result, err := json.Marshal(struct {
-		Cause string `json:"cause"`
-	}{Cause: state.DeployReadinessTimeout})
+		Cause        string             `json:"cause"`
+		StartProblem state.StartProblem `json:"start-problem,omitempty"`
+	}{state.DeployReadinessTimeout, request.StartProblem})
 	if err != nil {
 		return state.Operation{}, false, fmt.Errorf("encode unready deploy result: %w", err)
 	}

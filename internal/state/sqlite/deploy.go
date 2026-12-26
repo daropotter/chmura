@@ -30,7 +30,7 @@ func (s *Store) GetDeployProgress(ctx context.Context, id string) (state.Operati
 	if err != nil {
 		return state.OperationProgress{}, fmt.Errorf("read deploy progress: %w", err)
 	}
-	progress.FailureCause = deployFailureCause(failure)
+	setDeployFailure(&progress, failure)
 	return progress, nil
 }
 
@@ -41,19 +41,23 @@ const deployFailureResult = `(SELECT u.result FROM operation_updates u
 	AND (u.key_hash = '` + deploySupersededKey + `' OR u.key_hash GLOB '` + deployPreflightFailurePrefix + `*' OR u.key_hash GLOB '` + deployReadinessTimeoutPrefix + `*'
 		OR u.key_hash GLOB '` + deployCompletionKeyPrefix + `*'))`
 
-func deployFailureCause(result []byte) string {
+// setDeployFailure adds the public facts of a recorded result. It leaves out what
+// this release does not know.
+func setDeployFailure(progress *state.OperationProgress, result []byte) {
 	var failure struct {
-		Cause string `json:"cause"`
+		Cause        string             `json:"cause"`
+		StartProblem state.StartProblem `json:"start-problem"`
 	}
 	if len(result) == 0 || json.Unmarshal(result, &failure) != nil {
-		return ""
+		return
 	}
 	switch failure.Cause {
 	case string(state.DeployImageDigestRequired), string(state.DeployUnsupportedPlan), string(state.DeployAgentNodeRequired),
 		string(state.ProcessStartupTimeout), string(state.ProcessExited), string(state.InstanceLost), state.DeploySuperseded, state.DeployReadinessTimeout:
-		return failure.Cause
-	default:
-		return ""
+		progress.FailureCause = failure.Cause
+	}
+	if failure.StartProblem.Known() {
+		progress.StartProblem = failure.StartProblem
 	}
 }
 

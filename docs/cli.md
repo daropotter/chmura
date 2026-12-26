@@ -420,8 +420,11 @@ is not ready within `deploy.strategy.readiness-timeout`. Without that setting it
 minutes, or `startup-timeout` plus 3 minutes if that is longer. The usual reasons are
 an image that cannot be pulled and an agent that is not connected. The earlier
 version is not replaced. If the new one starts later, the agent stops it, so deploy
-again. `chmura status` shows when the server last heard from the agent of the node, and
-[why the application does not start](#why-an-application-does-not-start).
+again. The command tells [why the application does not
+start](#why-an-application-does-not-start) as soon as its node knows, and again in the
+final error. A version whose image arrives just after the deadline can still run for
+about a second before it is stopped, so a program that migrates data at its start may
+have begun. `chmura status` also shows when the server last heard from the agent of the node.
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 
@@ -442,7 +445,8 @@ chmura operation inspect op_71f28a --endpoint https://chmura.home:7443 \
 ```
 
 The command prints the operation ID, kind, current recorded status, and
-operation version, plus the failure cause when available. The exit code reports
+operation version, plus the failure cause and the
+[start problem](#why-an-application-does-not-start) when available. The exit code reports
 whether inspection succeeded. Reading
 a `failed` or `canceled` operation successfully exits `0`. Each invocation reads
 one snapshot.
@@ -457,7 +461,8 @@ chmura operation watch op_71f28a --endpoint https://chmura.home:7443 \
   --ca-cert home-ca.pem
 ```
 
-The command prints the current snapshot and each newer snapshot it receives.
+The command prints the current snapshot and each newer snapshot it receives, and a line
+when the [start problem](#why-an-application-does-not-start) changes.
 It exits `0` for `succeeded` and `1` for `failed`, `canceled`, or a stream that
 ends before a terminal state. A recorded failure cause appears in the terminal
 error when available. Ctrl+C ends the local watch with exit `130`.
@@ -465,8 +470,9 @@ Each new watch starts with the latest state of the same operation.
 
 ## Why an application does not start
 
-`chmura status` shows a line `Start problem:` when the node of a version told what
-keeps its process from starting:
+`chmura deploy`, `chmura status`, `chmura operation inspect` and `chmura operation
+watch` show a start problem when the node of a version told what keeps its process from
+starting. After a failed deploy they show the last one:
 
 | Start problem | Meaning | What helps |
 | --- | --- | --- |

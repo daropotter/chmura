@@ -93,6 +93,7 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 		return false, nil
 	}
 	selection := deployGeneration(item)
+	var problem state.StartProblem
 	if item.GenerationID != "" {
 		process, err := w.Store.GetProcess(ctx, item.Project.ID, item.SlotID, item.GenerationID)
 		if err != nil && !errors.Is(err, state.ErrNotFound) {
@@ -103,9 +104,12 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 			_, _, err := w.Store.CompleteDeploy(ctx, state.DeployCompletion{Selection: selection, OperationVersion: item.OperationVersion, IdempotencyKey: agentCompletionKey})
 			return true, ignoreConflict(err)
 		}
+		if err != nil {
+			problem = w.Contacts.startProblem(item.Selection.OperationID) // no process has started
+		}
 	}
 	_, _, err = w.Store.FailUnreadyDeploy(ctx, state.UnreadyDeploy{SpaceID: item.Project.SpaceID, Selection: item.Selection,
-		OperationVersion: item.OperationVersion, IdempotencyKey: "deploy-readiness-timeout-v1"})
+		OperationVersion: item.OperationVersion, IdempotencyKey: "deploy-readiness-timeout-v1", StartProblem: problem})
 	return true, ignoreConflict(err)
 }
 

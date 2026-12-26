@@ -1,5 +1,7 @@
 package state
 
+import "slices"
+
 // StartProblem names what keeps an instance from starting its process, as far as
 // the node proved it. It explains a deploy or a restart that waits. It never ends
 // one, because most problems can go away.
@@ -29,3 +31,9 @@ const (
 	// container from it.
 	ContainerNotCreated StartProblem = "container-not-created"
 )
+
+// Known tells whether this release has a name for the problem.
+func (p StartProblem) Known() bool {
+	return slices.Contains([]StartProblem{ImageNotFound, ImageAccessDenied, ImagePlatformMismatch, RegistryUnreachable, RegistryRateLimited,
+		ImagePullFailed, InsufficientCapacity, NodeRejected, ContainerNotCreated}, p)
+}

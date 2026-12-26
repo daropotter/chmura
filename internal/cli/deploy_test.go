@@ -59,8 +59,8 @@ func TestDeployDetachedThroughHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.RegisterDeployRoutes(handler, store)
-	server.RegisterOperationRoute(handler, store)
-	server.RegisterOperationEventsRoute(ctx, handler, store)
+	server.RegisterOperationRoute(handler, store, nil)
+	server.RegisterOperationEventsRoute(ctx, handler, store, nil)
 	var handshakes atomic.Int32
 	fixture, ca := startDeployCLIServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/info" {

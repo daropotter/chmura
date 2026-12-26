@@ -125,7 +125,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer store.Close()
-				worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+				worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -309,7 +309,7 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer store.Close()
-				worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true)
+				worker, err := configureProjectDeploy(ctx, http.NewServeMux(), store, config, true, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

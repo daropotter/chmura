@@ -53,12 +53,13 @@ const DeployReadinessTimeout = "readiness-timeout"
 
 // UnreadyDeploy selects a running deploy that did not become ready in time and
 // the operation version to fail. The caller authorizes the target and measures
-// the time.
+// the time. StartProblem is what held its process at the end, or empty.
 type UnreadyDeploy struct {
 	SpaceID          string
 	Selection        RevisionSelection
 	OperationVersion int64
 	IdempotencyKey   string
+	StartProblem     StartProblem
 }
 
 // DeployPreflightCause is a deterministic reason a deploy cannot be executed.

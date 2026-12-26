@@ -434,6 +434,15 @@ if it became ready while the node was out of contact. The process that a late re
 names is still recorded, because the logs are found by it. If the agent was also
 restarted meanwhile, no report names it, and `chmura logs` finds nothing.
 
+If no process of the version was recorded, the result also keeps its last known [start
+problem](#start-problems) as `start-problem`, because the agent forgets it with the
+version.
+
+The agent stops such a version through its Pod, and a Pod that is still pulling its image
+is stopped only when the pull ends. With k3s v1.34.1 the container of an image that
+arrived after the deadline still ran for about a second. Deleting the Pod instead did not
+prevent that.
+
 A deploy that the server runs itself has no such deadline yet, because the server
 could not stop the version. If its manifest declares `readiness-timeout`, it fails
 with the cause `agent-node-required` before anything of it runs. If its node was

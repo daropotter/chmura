@@ -391,6 +391,10 @@ agent can stop a version that is late, so where no agent runs the application, a
 deploy that declares `readiness-timeout` fails with the cause `agent-node-required`.
 Leave it out there.
 
+A version that is late is stopped, but a failed deploy does not prove that it never ran.
+If the image arrives just after the deadline, the application can run for about a second
+first. That matters for a program that changes data when it starts, such as a migration.
+
 `stabilization-period` is how long a batch is watched *after* readiness before moving
 on. The events that
 end that window in failure are a closed list: the runtime exited, the `healthy`
