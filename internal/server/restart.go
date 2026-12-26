@@ -14,8 +14,8 @@ import (
 const (
 	firstRestartDelay = 10 * time.Second
 	maxRestartDelay   = 5 * time.Minute
-	// stableRun is how long a process must run so that its failure starts a new
-	// series instead of prolonging the delay.
+	// stableRun is how long a process that was ready must run so that its failure
+	// starts a new series instead of prolonging the delay.
 	stableRun = 10 * time.Minute
 )
 
@@ -47,15 +47,19 @@ func (w DeployWorker) restartFailed(ctx context.Context, now time.Time) error {
 }
 
 // restartDelay is how long an application waits after its latest failure was
-// recorded. The first failure restarts at once. Each further one in a row
-// doubles the delay. Only the length of a run uses the node's clock.
+// recorded. The first failure restarts at once, also the one that ends a stable
+// run. Each further one in a row doubles the delay. Only the length of a run uses the node's clock.
 func restartDelay(failures []state.ProcessFailure) time.Duration {
 	inARow := 0
 	for _, failure := range failures {
-		if failure.FailedAt.Sub(failure.StartedAt) >= stableRun {
-			break
+		stable := failure.EverReady && failure.FailedAt.Sub(failure.StartedAt) >= stableRun
+		if stable && inARow == 0 {
+			return 0
 		}
 		inARow++
+		if stable {
+			break
+		}
 	}
 	if inARow < 2 {
 		return 0

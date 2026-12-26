@@ -107,13 +107,35 @@ func TestRestartAssignedKeepsTheSlotOnItsNode(t *testing.T) {
 	if err := store.RecordNodeRetirement(ctx, node.ID, 2, false); err != nil {
 		t.Fatal(err)
 	}
+	// So is one that misses its startup deadline: the version worked before.
 	run("op-3", false, state.ProcessStartupTimeout)
-	if len(candidates()) != 0 || !errors.Is(restart("op-3", "op-4"), state.ErrConflict) {
-		t.Fatal("a missed startup deadline was restarted")
+	lists("missed startup deadline", 0, 1)
+	list = candidates()
+	if len(list) != 1 || len(list[0].Failures) != 3 {
+		t.Fatalf("missed startup deadline: %+v", list)
 	}
+	for i, ready := range []bool{false, false, true} {
+		if list[0].Failures[i].EverReady != ready {
+			t.Fatalf("failure %d was ready: %v, want %v", i, !ready, ready)
+		}
+	}
+	if err := restart("op-3", "op-4"); err != nil {
+		t.Fatal(err)
+	}
+	lists("before the timed out instance is gone", 0, 1)
+	if err := store.RecordNodeRetirement(ctx, node.ID, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	lists("after the timed out instance is gone", 1, 0)
 }
 
 func TestFailedFirstStartIsNotRestarted(t *testing.T) {
+	for _, cause := range []state.ProcessTerminalCause{state.ProcessExited, state.ProcessStartupTimeout} {
+		t.Run(string(cause), func(t *testing.T) { testFailedFirstStartIsNotRestarted(t, cause) })
+	}
+}
+
+func testFailedFirstStartIsNotRestarted(t *testing.T, cause state.ProcessTerminalCause) {
 	ctx := context.Background()
 	store := openStore(t, filepath.Join(t.TempDir(), "state.db"))
 	declaration, _, _ := enrollmentFixture(t, store)
@@ -130,7 +152,7 @@ func TestFailedFirstStartIsNotRestarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := store.RecordProcessTerminal(ctx, state.ProcessTerminalObservation{Scope: project.ID, SlotID: "web/0", GenerationID: "web-1", IdempotencyKey: "end",
-		Identity: process.Identity, StartedAt: started, Terminal: state.ProcessTerminal{Cause: state.ProcessExited, OccurredAt: started, Evidence: []byte("{}")}}); err != nil {
+		Identity: process.Identity, StartedAt: started, Terminal: state.ProcessTerminal{Cause: cause, OccurredAt: started, Evidence: []byte("{}")}}); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := store.ListRestartCandidates(ctx, node.ID); err != nil || len(list) != 0 {

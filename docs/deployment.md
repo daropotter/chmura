@@ -137,6 +137,10 @@ before each further restart, from 10 seconds up to 5 minutes. After it has run
 for 10 minutes, the next failure restarts at once again. `chmura status` shows
 the number of restarts since the deploy. A new deploy does not wait.
 
+A restart that does not become ready within `startup-timeout`, for example because
+the database is down, counts as such a failure and is restarted too. A deploy
+that never became ready has failed and is not restarted.
+
 A version that worked stays in place until a newer one is ready, and it is
 restarted in the meantime as well. `chmura status` lists it below the newest
 deploy, so its failures stay visible after a failed update.

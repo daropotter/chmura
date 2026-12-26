@@ -203,9 +203,9 @@ that both are supervised. Without `agent-node-id` nothing can stop it, so
 A new version that missed its startup deadline must stop, and so must one whose
 deploy was canceled before it was ready. The process of one that missed its
 deadline is stopped first, and its Pod stays for its logs until the next
-deployment, also when an earlier run of the version was ready. One that exited has nothing to stop, so
-its Pod stays in the same way. `chmura status`
-describes the newest deploy and lists an earlier version that is still in place.
+deployment. If an earlier run of the version was ready, it stays until the next
+restart instead. One that exited has nothing to stop, so its Pod stays in the
+same way. `chmura status` describes the newest deploy and lists an earlier version that is still in place.
 `chmura logs` reads the newest deploy, or with `--revision` a version that the
 status lists.
 
@@ -216,7 +216,7 @@ gone (`stopped_at`, schema version 17). An assignment that may still run
 returns `state.ErrConflict`. The exception is a version that missed its startup
 deadline. It is listed with `KeepLogs` until the node reports that the process has
 stopped and the instance stays (`logs_kept_at`, schema version 23), and a second
-time, without `KeepLogs`, once the version is given up.
+time, without `KeepLogs`, once the version is given up or restarted.
 
 ### HTTPS node join
 
@@ -385,16 +385,19 @@ The first failure restarts at once. Each further failure in a row waits longer:
 10 seconds, then twice as long each time, up to 5 minutes. A process that ran
 for at least 10 minutes ends the series. The delay is computed from recorded
 failures, so it survives a server restart, and a new deploy does not wait for
-it. It counts from the moment the server recorded the failure, so the clocks of
+it. A run that was never ready does not end the series, however long its
+`startup-timeout` is. The delay counts from the moment the server recorded the
+failure, so the clocks of
 the node and the server may differ. A container that could not be started counts
 as a run of no length.
 
-A restarted process that exits or is lost before it is ready is restarted
-again. These
-failures are not restarted:
+A restarted process that fails before it is ready is restarted again. That
+includes one that missed its `startup-timeout`: the version worked before, so
+what it lacks may come back. Its process is stopped at once, and its logs stay
+until the next restart. This goes on while a newer deploy starts and after that
+deploy fails, until a newer version is ready.
 
-- A deploy that never became ready. It has failed.
-- A process that missed its `startup-timeout`, also after a restart.
+A deploy that never became ready is not restarted. It has failed.
 
 ### Assignment reports
 

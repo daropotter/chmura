@@ -49,7 +49,7 @@ func (s *Store) GetProjectDeployStatus(ctx context.Context, spaceID, projectID s
 // earlierVersionRows selects the versions that the project keeps from other
 // deploys than the current one. It starts from the deploys d and looks only at the
 // latest run g of each, because a failing application may have thousands of runs.
-// A version that must stop is still in place when no node was told to stop it.
+// A version that is given up is still in place when no node was told to stop it.
 const earlierVersionRows = `FROM generations d
 	JOIN generations g ON g.scope = d.scope AND g.slot_id = d.slot_id AND g.version = (SELECT MAX(run.version) FROM generations run
 		WHERE run.scope = d.scope AND run.slot_id = d.slot_id AND run.origin_version = d.version)
@@ -57,7 +57,7 @@ const earlierVersionRows = `FROM generations d
 	LEFT JOIN generation_processes h ON h.scope = g.scope AND h.slot_id = g.slot_id AND h.generation_id = g.id
 	LEFT JOIN process_terminals t ON t.scope = h.scope AND t.slot_id = h.slot_id AND t.generation_id = h.generation_id
 	WHERE d.scope = ? AND d.version = d.origin_version AND NOT ` + deploySelectionIsCurrent + ` AND ` + versionWasReady + `
-		AND (NOT ` + generationMustStop + ` OR NOT ` + generationIsAssigned + `)`
+		AND (NOT ` + generationIsGivenUp + ` OR NOT ` + generationIsAssigned + `)`
 
 func listEarlierVersions(ctx context.Context, tx *sql.Tx, projectID string) ([]state.EarlierVersionStatus, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT g.slot_id, s.revision_id, s.version, (SELECT count(*) FROM generations run
