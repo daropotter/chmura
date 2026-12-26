@@ -156,7 +156,7 @@ func (r Resolver) discoverStartedInstance(ctx context.Context, request InstanceR
 		}
 	}
 	if status == nil || strings.TrimSpace(status.ContainerID) == "" {
-		return Instance{}, time.Time{}, ErrInstanceUnavailable
+		return Instance{}, time.Time{}, notStarted(pod)
 	}
 	ref := Instance{Namespace: identity.Namespace, PodName: identity.PodName, PodUID: identity.PodUID, ContainerName: identity.ContainerName, ContainerID: status.ContainerID}
 	if exit, ok := reportedExit(pod, *status, ref).(*InstanceExitError); ok {
