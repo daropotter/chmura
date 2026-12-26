@@ -544,15 +544,21 @@ func TestAgentChecksAProcessWhoseStartupDeadlinePassedUnwatched(t *testing.T) {
 
 // A lost watch starts the checks again, but not the time that they may take.
 func TestLostWatchesDoNotKeepABrokenApplicationRunning(t *testing.T) {
-	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
-	runtime.watchFor = 1500 * time.Millisecond
-	runtime.shape = func(pod *corev1.Pod) {
-		pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
-	}
-	deploy := assignDeploy(t, fixture)
-	startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
-	if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
-		t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+	// The checks may take 4.1 seconds. The agent watches again after one second,
+	// so most of the time passes between the short watches.
+	for _, watchFor := range []time.Duration{1500 * time.Millisecond, 200 * time.Millisecond} {
+		t.Run(watchFor.String(), func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			runtime.watchFor = watchFor
+			runtime.shape = func(pod *corev1.Pod) {
+				pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(time.Now().Add(-3 * time.Minute))
+			}
+			deploy := assignDeploy(t, fixture)
+			startAgentConnect(t, executorArgs(fixture.agentAddress, fixture, runtime)...)
+			if operation := deploy.await(t, state.OperationFailed); !strings.Contains(string(operation.Result), string(state.ProcessStartupTimeout)) {
+				t.Fatalf("failed deploy does not name its cause: %s", operation.Result)
+			}
+		})
 	}
 }
 

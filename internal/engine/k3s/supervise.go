@@ -35,9 +35,23 @@ type Supervisor struct {
 // LateChecks remembers how long processes were checked after their startup
 // deadline. Its zero value is ready to use.
 type LateChecks struct {
-	mu    sync.Mutex
-	spent map[Instance]time.Duration
+	mu        sync.Mutex
+	processes map[Instance]lateChecks
 }
+
+type lateChecks struct {
+	spent time.Duration
+	until time.Time // when the last monitor ended
+}
+
+const (
+	// The owner monitors a process again after a second. Such a short gap counts
+	// as checked, or short watches would extend the time many times over. After a
+	// longer one nobody knows what the process did, so it does not count.
+	lateChecksGap = 5 * time.Second
+	// A process that was not monitored for this long has most likely ended.
+	lateChecksKept = time.Hour
+)
 
 func (l *LateChecks) get(instance Instance) time.Duration {
 	if l == nil {
@@ -45,19 +59,26 @@ func (l *LateChecks) get(instance Instance) time.Duration {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.spent[instance]
+	late, known := l.processes[instance]
+	if gap := time.Since(late.until); known && gap > 0 && gap <= lateChecksGap {
+		return late.spent + gap
+	}
+	return late.spent
 }
 
-func (l *LateChecks) add(instance Instance, spent time.Duration) {
-	if l == nil || spent <= 0 {
+// set records the whole time that a process was checked so far.
+func (l *LateChecks) set(instance Instance, spent time.Duration) {
+	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.spent == nil {
-		l.spent = make(map[Instance]time.Duration)
+	now := time.Now()
+	maps.DeleteFunc(l.processes, func(_ Instance, late lateChecks) bool { return now.Sub(late.until) > lateChecksKept })
+	if l.processes == nil {
+		l.processes = make(map[Instance]lateChecks)
 	}
-	l.spent[instance] += spent
+	l.processes[instance] = lateChecks{spent: spent, until: now}
 }
 
 func (l *LateChecks) forget(instance Instance) {
@@ -66,7 +87,7 @@ func (l *LateChecks) forget(instance Instance) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.spent, instance)
+	delete(l.processes, instance)
 }
 
 func prepareSupervisionPlan(plan deployment.InstancePlan) (deployment.InstancePlan, error) {
@@ -139,6 +160,7 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 	}()
 	var last probe.Readiness // Written by the readiness worker; read only after Wait.
 	var startedAt, lateFrom time.Time
+	var checkedLate time.Duration
 	select {
 	case <-session.Done():
 	case target := <-targets:
@@ -154,11 +176,12 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 			if now := time.Now(); lateFrom.Before(now) {
 				lateFrom = now
 			}
+			checkedLate = s.Late.get(request.Instance)
 			workers.Add(2)
 			go func() {
 				defer workers.Done()
 				signaled := false
-				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: s.Late.get(request.Instance)}, attempt, func(state probe.Readiness) {
+				err := probe.MonitorReadinessWithHistory(session, target.ProcessStartedAt, config, probe.History{EverReady: request.EverReady, CheckedLate: checkedLate}, attempt, func(state probe.Readiness) {
 					if session.Err() != nil {
 						return
 					}
@@ -189,8 +212,8 @@ func (s Supervisor) monitor(ctx context.Context, request SupervisionRequest, onC
 	}
 	if ctx.Err() != nil || last.EverReady || last.StartupFailed {
 		s.Late.forget(request.Instance)
-	} else if !lateFrom.IsZero() {
-		s.Late.add(request.Instance, time.Since(lateFrom))
+	} else if spent := time.Since(lateFrom); !lateFrom.IsZero() && spent > 0 {
+		s.Late.set(request.Instance, checkedLate+spent)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
