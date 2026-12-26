@@ -61,31 +61,39 @@ func TestPausedMonitorChecksBeforeItDecides(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			command := exec.Command(os.Args[0], "-test.run=^TestPausedMonitorChecksBeforeItDecides$")
-			command.Env = append(os.Environ(), child+"="+mode)
-			output, err := command.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := command.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = command.Process.Kill(); _ = command.Wait() }()
-			lines := bufio.NewScanner(output)
-			if !lines.Scan() || lines.Text() != "started" {
-				t.Fatalf("the monitor did not start: %q", lines.Text())
-			}
-			time.Sleep(time.Second)
-			if err := command.Process.Signal(syscall.SIGSTOP); err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(5 * time.Second)
-			if err := command.Process.Signal(syscall.SIGCONT); err != nil {
-				t.Fatal(err)
-			}
-			if !lines.Scan() || strings.TrimSpace(lines.Text()) != want {
-				t.Fatalf("after the pause: %q, want %q", lines.Text(), want)
+			if got := pauseProcess(t, "TestPausedMonitorChecksBeforeItDecides", child+"="+mode, time.Second, 5*time.Second); got != want {
+				t.Fatalf("after the pause: %q, want %q", got, want)
 			}
 		})
 	}
+}
+
+// pauseProcess runs a test in a process of its own, stops that process for a
+// while after it reported its start, and returns the line that it prints next.
+func pauseProcess(t *testing.T, test, env string, after, pause time.Duration) string {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run=^"+test+"$")
+	command.Env = append(os.Environ(), env)
+	output, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = command.Process.Kill(); _ = command.Wait() }()
+	lines := bufio.NewScanner(output)
+	if !lines.Scan() || lines.Text() != "started" {
+		t.Fatalf("the monitor did not start: %q", lines.Text())
+	}
+	time.Sleep(after)
+	if err := command.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(pause)
+	if err := command.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	lines.Scan()
+	return strings.TrimSpace(lines.Text())
 }
