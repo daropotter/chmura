@@ -50,6 +50,7 @@ type agentService struct {
 	agentv1.UnimplementedAgentServiceServer
 	nodes    nodeStore
 	sessions *agentSessions
+	contacts *NodeContacts
 	// closing ends open sessions when the server shuts down. Nil never fires.
 	closing <-chan struct{}
 }
@@ -89,6 +90,9 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 	go func() {
 		for {
 			request, err := stream.Recv()
+			if err == nil {
+				s.contacts.record(node.ID)
+			}
 			select {
 			case requests <- received{request, err}:
 			case <-ctx.Done():
@@ -258,15 +262,16 @@ func (s agentService) authenticatedNode(ctx context.Context) (state.Node, error)
 	if node.PublicKeyDigest != sha256.Sum256(key) {
 		return state.Node{}, rejected
 	}
+	s.contacts.record(node.ID)
 	return node, nil
 }
 
 // ServeAgents owns listener and serves the agent channel until ctx is
-// canceled. Cancellation ends open sessions, and in-flight calls get a bounded
+// canceled, and records in contacts when it hears from a node. Cancellation ends open sessions, and in-flight calls get a bounded
 // time to finish before their connections are closed.
-func ServeAgents(ctx context.Context, listener net.Listener, certificate tls.Certificate, nodeCAs *x509.CertPool, nodes nodeStore) error {
+func ServeAgents(ctx context.Context, listener net.Listener, certificate tls.Certificate, nodeCAs *x509.CertPool, nodes nodeStore, contacts *NodeContacts) error {
 	srv := grpc.NewServer(grpc.Creds(AgentTransportCredentials(certificate, nodeCAs)))
-	agentv1.RegisterAgentServiceServer(srv, agentService{nodes: nodes, sessions: newAgentSessions(), closing: ctx.Done()})
+	agentv1.RegisterAgentServiceServer(srv, agentService{nodes: nodes, sessions: newAgentSessions(), contacts: contacts, closing: ctx.Done()})
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
 	select {

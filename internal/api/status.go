@@ -8,6 +8,14 @@ type ProjectStatus struct {
 	EarlierVersions []EarlierVersionStatus `json:"earlier-versions,omitempty"`
 }
 
+// NodeStatus tells when the server last heard from a node's agent.
+type NodeStatus struct {
+	NodeID string `json:"node-id"`
+	// LastContactSeconds is the time since then. It is nil when there was no
+	// contact since the server started.
+	LastContactSeconds *int64 `json:"last-contact-seconds"`
+}
+
 // EarlierVersionStatus describes a version that the project keeps, because no
 // newer version has become ready or because no node was told to stop it. Its slot
 // differs from the current deploy's when that deploy renamed the application.
@@ -17,6 +25,7 @@ type EarlierVersionStatus struct {
 	RevisionVersion int64                `json:"revision-version"`
 	Process         *DeployProcessStatus `json:"process"`
 	Restarts        int64                `json:"restarts"`
+	Node            *NodeStatus          `json:"node,omitempty"`
 }
 
 type DeploymentStatus struct {
@@ -26,6 +35,8 @@ type DeploymentStatus struct {
 	Process         *DeployProcessStatus `json:"process"`
 	// Restarts counts the restarts since the deploy. Process describes the latest one.
 	Restarts int64 `json:"restarts"`
+	// Node is the node that has the version. It is nil before one is chosen.
+	Node *NodeStatus `json:"node,omitempty"`
 }
 
 // DeployProcessStatus exposes historical process observations.

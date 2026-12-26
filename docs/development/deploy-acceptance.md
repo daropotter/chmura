@@ -308,13 +308,19 @@ After a restart the process facts describe the latest process, and `restarts`
 counts the restarts since the deploy. Logs are read from the latest process as
 well.
 
+`node` is the node that the deploy is assigned to. It is absent before a node is
+chosen and when the server runs the deploy itself. Its `last-contact-seconds` is the
+time since the server last
+[heard from the node's agent](cluster-state.md#agent-session), or `null` when it did
+not since the server started. The CLI prints it as `last contact 12s ago`.
+
 `earlier-versions` lists the versions of earlier deploys that are
 [still in place](cluster-state.md#retirement-of-replaced-generations): during an
 update, after a failed one, and when no node can
 [stop the version](cluster-state.md#retirement-of-replaced-generations) that a
 renamed application replaced. The slot of such a version differs from the
 current one when the update renamed the application. Each entry has its `slot`,
-revision, `restarts` and process facts. The list is absent when there is none.
+revision, `node`, `restarts` and process facts. The list is absent when there is none.
 [Logs](#read-application-logs) belong to the current deploy unless a revision is
 named.
 

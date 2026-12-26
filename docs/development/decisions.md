@@ -97,9 +97,9 @@ keepalives only show that the connection is open. Three intervals tolerate a
 delayed acknowledgment without hiding a dead peer for long.
 
 **Consequences.** `Handshake` stays a separate unary call that runs before the
-session. The server does not yet enforce a heartbeat deadline or record when a
-node was last seen. Those need a decision about what "online" means, and they
-arrive with the status that reports it.
+session. `chmura status` shows when the server last heard from a node, from memory and
+only for information. The server does not yet enforce a heartbeat deadline, because
+that needs a decision about what "online" means.
 
 ## Agent reconnection: retry only after a first success
 

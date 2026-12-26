@@ -297,6 +297,12 @@ default) and the server acknowledges each one. The agent treats the connection
 as lost when the stream ends or when no acknowledgment arrives for three
 intervals. The second rule covers a peer that stays connected but silent.
 
+The server remembers in memory when it last heard from each node: a handshake, the
+start of a session, or any message in it. `chmura status` shows the time since then
+for the node of each version. With the default interval, up to about 15 seconds is
+normal for a connected agent. The time only informs. No decision depends on it, and it
+starts empty with the server.
+
 When the server shuts down it ends open sessions at once, so a connected agent
 does not hold the server for its shutdown grace period.
 

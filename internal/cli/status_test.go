@@ -47,7 +47,7 @@ func TestStatusReadsCurrentProjectDeploymentThroughHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.RegisterProjectStatusRoute(mux, store)
+	server.RegisterProjectStatusRoute(mux, store, nil)
 	fixture, ca := startDeployCLIServer(t, mux)
 	args := []string{"status", space.ID + "/" + project.ID, "--endpoint", fixture.URL, "--ca-cert", ca}
 	targetURL := fixture.URL + "/v1/spaces/" + space.ID + "/projects/" + project.ID + "/status"
