@@ -367,8 +367,8 @@ instance that is lost before its first readiness fails the deploy.
 
 A node can reject an instance before its container starts, for example when it
 has no room. The agent then deletes that instance and creates it again, at most
-every 10 seconds, until the node accepts it or a newer deploy replaces it. The
-agent says so on standard error.
+every 10 seconds, until the node accepts it, the deploy misses its readiness
+deadline, or a newer deploy replaces it. The agent says so on standard error.
 
 ### Readiness deadline of a deploy
 
@@ -387,7 +387,9 @@ conflicts if readiness was recorded or a newer deploy was accepted, so a report 
 arrives just before wins and one just after is refused. If readiness was recorded
 but the report was cut off before it completed the deploy, the deploy succeeds. The
 earlier version stays assigned. The node stops the new one and keeps its logs, also
-if it became ready while the node was out of contact.
+if it became ready while the node was out of contact. The process that a late report
+names is still recorded, because the logs are found by it. If the agent was also
+restarted meanwhile, no report names it, and `chmura logs` finds nothing.
 
 A deploy that the server runs itself has no such deadline yet, because the server
 could not stop the version. A `pending` deploy has none either.

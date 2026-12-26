@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/daropotter/chmura/internal/engine/k3s"
+	"github.com/daropotter/chmura/internal/manifest"
 	"github.com/daropotter/chmura/internal/state"
 )
 
@@ -71,17 +73,17 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 			return false, err
 		}
 	}
-	revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
+	timeout, err := w.readinessTimeout(ctx, item)
+	if errors.Is(err, state.ErrConflict) {
+		return true, nil // it has just ended
+	}
 	if err != nil {
 		return false, fmt.Errorf("read the time that the deploy has: %w", err)
 	}
-	prepared, err := prepareDeploy(item.Project, item.ClusterID, item.Selection, item.StartVersion, revision.Manifest)
-	if err != nil {
-		return false, fmt.Errorf("read the time that the deploy has: %w", err)
-	}
-	if elapsed < max(minReadinessTimeout, time.Duration(prepared.Plan.Health.Effective().StartupTimeout)+pullAllowance) {
+	if elapsed < timeout {
 		return false, nil
 	}
+	selection := deployGeneration(item)
 	if item.GenerationID != "" {
 		process, err := w.Store.GetProcess(ctx, item.Project.ID, item.SlotID, item.GenerationID)
 		if err != nil && !errors.Is(err, state.ErrNotFound) {
@@ -89,15 +91,45 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 		}
 		if err == nil && process.EverReady {
 			// The report was cut off after it recorded readiness.
-			_, _, err := w.Store.CompleteDeploy(ctx, state.DeployCompletion{OperationVersion: item.OperationVersion, IdempotencyKey: agentCompletionKey,
-				Selection: state.DeployGenerationSelection{SpaceID: item.Project.SpaceID, ProjectID: item.Project.ID,
-					SlotID: item.SlotID, GenerationID: item.GenerationID, OperationID: item.Selection.OperationID}})
+			_, _, err := w.Store.CompleteDeploy(ctx, state.DeployCompletion{Selection: selection, OperationVersion: item.OperationVersion, IdempotencyKey: agentCompletionKey})
 			return true, ignoreConflict(err)
 		}
 	}
 	_, _, err = w.Store.FailUnreadyDeploy(ctx, state.UnreadyDeploy{SpaceID: item.Project.SpaceID, Selection: item.Selection,
 		OperationVersion: item.OperationVersion, IdempotencyKey: "deploy-readiness-timeout-v1"})
 	return true, ignoreConflict(err)
+}
+
+// readinessTimeout is the time that a deploy has. An admitted deploy keeps the plan
+// that it was admitted with. Another release may not accept its manifest any more.
+func (w DeployWorker) readinessTimeout(ctx context.Context, item state.DeployWork) (time.Duration, error) {
+	var health manifest.Health
+	if item.GenerationID != "" {
+		instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, deployGeneration(item))
+		if err != nil {
+			return 0, err
+		}
+		health = instance.Plan.Health
+	} else {
+		revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
+		if err != nil {
+			return 0, err
+		}
+		prepared, err := prepareDeploy(item.Project, item.ClusterID, item.Selection, item.StartVersion, revision.Manifest)
+		if errors.Is(err, ErrInvalidDeployManifest) {
+			return minReadinessTimeout, nil // it cannot be admitted either
+		}
+		if err != nil {
+			return 0, err
+		}
+		health = prepared.Plan.Health
+	}
+	return max(minReadinessTimeout, time.Duration(health.Effective().StartupTimeout)+pullAllowance), nil
+}
+
+func deployGeneration(item state.DeployWork) state.DeployGenerationSelection {
+	return state.DeployGenerationSelection{SpaceID: item.Project.SpaceID, ProjectID: item.Project.ID, SlotID: item.SlotID,
+		GenerationID: item.GenerationID, OperationID: item.Selection.OperationID}
 }
 
 // ignoreConflict accepts that a report or a newer deploy was faster. The next

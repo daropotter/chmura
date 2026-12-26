@@ -257,8 +257,8 @@ work itself, so a deployment waits until the agent is connected with
 [readiness deadline](cluster-state.md#readiness-deadline-of-a-deploy). The node must be enrolled in the project's cluster, and the
 server needs `--agent-listen`. The agent's kubeconfig must allow creating, reading,
 watching, patching and deleting Pods in the namespace. Without permission to patch
-them everything works, except that a version that missed its `startup-timeout` is
-removed together with its logs.
+them everything works, except that a version that missed its `startup-timeout` or
+readiness deadline is removed together with its logs.
 
 A later deployment of the project updates the running application. The node
 runs both versions until the new one is ready, and then
@@ -275,7 +275,7 @@ yet given to a node.
 The server's own `kubeconfig` is then used only to read logs. Do not add or
 remove the field while a deployment is running. If it is removed, an update that a
 node already has stays with that node, and its agent finishes it as long as the
-server runs with `--agent-listen`. Until then the server names the node on
+server runs with `--agent-listen`, up to the readiness deadline. Until then the server names the node on
 standard error.
 
 The worker records `failed` before anything of an accepted deployment runs if the

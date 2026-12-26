@@ -82,6 +82,12 @@ func recordStartup(ctx context.Context, store assignmentReportStore, assignment 
 	// The deploy no longer accepts facts. Repeating what is already known still succeeds.
 	stored, err := store.GetProcess(ctx, generation.Scope, generation.SlotID, generation.ID)
 	if errors.Is(err, state.ErrNotFound) {
+		// The logs of a deploy that ran out of time are found by its process.
+		observation := facts.process
+		observation.IdempotencyKey = "agent-bind-v1"
+		stored, _, err = store.RecordProcess(ctx, observation)
+	}
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
 		return false, nil
 	}
 	return err == nil && facts.heldBy(stored), err

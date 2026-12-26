@@ -46,6 +46,10 @@ func TestUnreadyDeployStopsAndLeavesTheEarlierVersion(t *testing.T) {
 			two := h.retiring("failed", map[string]bool{"two": true})["two"]
 			h.expect("failed", []string{"one"}, []string{"two"}, nil)
 			h.refused("late readiness", h.observe("two", true))
+			// Its process is still recorded, because the logs are found by it.
+			h.must(h.observe("two", false))
+			h.refused("late readiness of a known process", h.observe("two", true))
+			h.expect("late report", []string{"one"}, []string{"two"}, nil)
 			h.report(two, true)
 			h.expect("stopped", []string{"one"}, nil, nil)
 			h.earlier("stopped", "web/0")
@@ -60,6 +64,8 @@ func TestUnreadyDeployStopsAndLeavesTheEarlierVersion(t *testing.T) {
 			// The next deploy removes what is left of the failed one.
 			h.deploySlot("web/0", "three")
 			h.retiring("next deploy", map[string]bool{"two": false})
+			h.deploySlot("web/0", "four")
+			h.refused("process of a version that was given up", h.observe("three", false))
 		})
 	}
 }

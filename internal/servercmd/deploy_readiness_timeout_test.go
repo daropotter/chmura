@@ -41,6 +41,14 @@ func (s heldStore) ListDeployWork(ctx context.Context, key string) ([]state.Depl
 	return s.DeployWorkerStore.ListDeployWork(ctx, key)
 }
 
+type otherRelease struct{ server.DeployWorkerStore }
+
+func (s otherRelease) GetRevision(ctx context.Context, space, project, id string) (state.Revision, error) {
+	revision, err := s.DeployWorkerStore.GetRevision(ctx, space, project, id)
+	revision.Manifest = append(revision.Manifest, "unknown-key: true\n"...)
+	return revision, err
+}
+
 func (d *waitingDeploys) submit(version, health string) state.DeployGenerationSelection {
 	d.t.Helper()
 	accepted, _, err := server.SubmitDeploy(d.ctx, d.store, server.DeploySubmission{SpaceID: d.spaceID, ProjectID: d.projectID, IdempotencyKey: version,
@@ -216,6 +224,19 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 			d.expect("too late", update, state.OperationFailed, "readiness-timeout")
 		})
 	}
+	// Another release of the server may not accept the stored manifest.
+	check("unreadable manifest", "      startup-timeout: 10m\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+		if err := d.worker.RunOnce(d.ctx); err != nil {
+			t.Fatal(err)
+		}
+		d.worker.Store = otherRelease{d.worker.Store}
+		stop := d.serve(d.worker)
+		defer stop()
+		time.Sleep(13*time.Minute - 2*time.Second)
+		d.expect("in time", update, state.OperationRunning, "")
+		time.Sleep(5 * time.Second)
+		d.expect("too late", update, state.OperationFailed, "readiness-timeout")
+	})
 	// Nothing could stop a version that the server runs itself, so it has no limit yet.
 	t.Run("run by the server", func(t *testing.T) {
 		path := writeTestFile(t, "state.db", snapshot)

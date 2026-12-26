@@ -124,10 +124,7 @@ func (w DeployWorker) dispatch(ctx context.Context, item state.DeployWork) error
 	prepared := PreparedDeploy{Project: item.Project, ClusterID: item.ClusterID, Selection: item.Selection, OperationVersion: item.StartVersion}
 	request := k3s.DeployOwnerRequest{Start: deployStart(prepared, deployWorkerStartKey), SlotID: item.SlotID, GenerationID: item.GenerationID}
 	if item.GenerationID != "" {
-		instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, state.DeployGenerationSelection{
-			SpaceID: item.Project.SpaceID, ProjectID: item.Project.ID, SlotID: item.SlotID,
-			GenerationID: item.GenerationID, OperationID: item.Selection.OperationID,
-		})
+		instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, deployGeneration(item))
 		if err != nil {
 			return err
 		}

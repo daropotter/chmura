@@ -106,7 +106,7 @@ func (s *Store) recordProcess(ctx context.Context, request state.ProcessObservat
 	if err != nil {
 		return state.Process{}, false, fmt.Errorf("read process slot head: %w", err)
 	}
-	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID); err != nil {
+	if err := checkKeptGeneration(ctx, tx, head, request.GenerationID, !bound && !request.EverReady); err != nil {
 		return state.Process{}, false, err
 	}
 	if !bound {
@@ -158,12 +158,13 @@ func (s *Store) GetProcess(ctx context.Context, scope, slot, generation string) 
 }
 
 // checkKeptGeneration accepts facts about the slot head, or about a generation
-// that a node runs behind it, unless that generation must stop.
-func checkKeptGeneration(ctx context.Context, tx *sql.Tx, head state.Generation, id string) error {
+// that a node runs behind it, unless that generation must stop. The process of one
+// whose deploy ran out of time may still be bound: its logs are found by it.
+func checkKeptGeneration(ctx context.Context, tx *sql.Tx, head state.Generation, id string, binding bool) error {
 	var kept bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM generations g WHERE g.scope = ? AND g.slot_id = ? AND g.id = ?
 		AND (g.id = ? OR `+generationIsAssigned+`)
-		AND NOT `+generationMustStop+`)`, head.Scope, head.SlotID, id, head.ID).Scan(&kept); err != nil {
+		AND (NOT `+generationMustStop+` OR ? AND `+deployWasUnready+` AND NOT `+generationIsGivenUp+`))`, head.Scope, head.SlotID, id, head.ID, binding).Scan(&kept); err != nil {
 		return fmt.Errorf("read kept generation: %w", err)
 	}
 	if !kept {
