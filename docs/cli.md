@@ -417,9 +417,10 @@ A project runs one deploy at a time: accepting a newer one ends an unfinished on
 as `canceled` with the cause `superseded`.
 A deploy that a node's agent runs fails with the cause `readiness-timeout` when it
 is not ready within `deploy.strategy.readiness-timeout`. Without that setting it has 5
-minutes, or `startup-timeout` plus 3 minutes if that is longer. The usual reasons are an image that cannot be pulled and an agent that is
-not connected. The earlier version is not replaced. If the new one starts later, the
-agent stops it, so deploy again.
+minutes, or `startup-timeout` plus 3 minutes if that is longer. The usual reasons are
+an image that cannot be pulled and an agent that is not connected. The earlier
+version is not replaced. If the new one starts later, the agent stops it, so deploy
+again.
 The JSON request has a 1 MiB limit, checked before submission. A revision conflict
 exits `3`.
 

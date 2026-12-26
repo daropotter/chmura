@@ -238,6 +238,8 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 	})
 	// Agents may need up to two minutes to reconnect after the server started.
 	check("very short readiness-timeout", quick+"    deploy: {strategy: {readiness-timeout: 30s}}\n", func(t *testing.T, d *waitingDeploys, _, update state.DeployGenerationSelection) {
+		var hold atomic.Int64
+		d.worker.Store = heldStore{d.worker.Store, &hold}
 		stop := d.serve(d.worker)
 		defer stop()
 		time.Sleep(2*time.Minute - 2*time.Second)
@@ -249,6 +251,13 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		d.expect("next in time", next, state.OperationRunning, "")
 		time.Sleep(late)
 		d.expect("next too late", next, state.OperationFailed, "readiness-timeout")
+		paused := d.submit("d", quick+"    deploy: {strategy: {readiness-timeout: 30s}}\n")
+		time.Sleep(2*passes + 2*time.Second)
+		hold.Store(int64(time.Minute))
+		time.Sleep(time.Minute + 2*time.Minute - 2*time.Second)
+		d.expect("agents reconnect after a pause", paused, state.OperationRunning, "")
+		time.Sleep(late)
+		d.expect("too late after a pause", paused, state.OperationFailed, "readiness-timeout")
 	})
 	// The configuration no longer names the node of the update.
 	for name, node := range map[string]string{"without a node": "", "with another node": "node_other"} {
@@ -287,6 +296,8 @@ func TestDeployFailsWhenItIsNotReadyInTime(t *testing.T) {
 		"run by the server": {"", true, state.OperationRunning, ""},
 		"declared for a server without a node": {"    health: {check: {tcp: {port: web}}}\n    deploy: {strategy: {readiness-timeout: 10m}}\n",
 			false, state.OperationFailed, "agent-node-required"},
+		"declared before the node was removed": {"    health: {check: {tcp: {port: web}}}\n    deploy: {strategy: {readiness-timeout: 10m}}\n",
+			true, state.OperationFailed, "readiness-timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeTestFile(t, "state.db", snapshot)

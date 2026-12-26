@@ -177,8 +177,9 @@ func (e waitsForNodeError) Error() string { return string(e) }
 
 // checkNode reports an admitted deploy that this worker cannot finish, because the
 // configuration does not name its node. The node's agent finishes it. A server
-// without a node takes over a project's first deploy, but it cannot retire the
-// version that an update replaces, which may have another name.
+// without a node takes over a project's first deploy, unless it declares a time to
+// become ready. It cannot stop a version that is late, or one that an update
+// replaces, which may have another name.
 func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) error {
 	if w.AgentNodeID != "" && (item.NodeID == "" || item.NodeID == w.AgentNodeID) {
 		return nil
@@ -188,20 +189,25 @@ func (w DeployWorker) checkNode(ctx context.Context, item state.DeployWork) erro
 		if err != nil {
 			return err
 		}
-		update := admitted.Version > 1
-		if !update {
+		needsNode := admitted.Version > 1
+		if !needsNode {
 			slots, err := w.Store.ListCurrentGenerations(ctx, item.Project.ID)
 			if err != nil {
 				return err
 			}
-			update = len(slots) > 1
+			needsNode = len(slots) > 1
 		}
-		if !update {
+		if !needsNode {
+			if _, needsNode, err = w.readinessTimeout(ctx, item); err != nil {
+				return err
+			}
+		}
+		if !needsNode {
 			return nil
 		}
 	}
 	if item.NodeID == "" {
-		return waitsForNodeError("the update has no node; set agent-node-id")
+		return waitsForNodeError("the deploy has no node; set agent-node-id")
 	}
 	return waitsForNodeError("the deploy waits for the agent of node " + item.NodeID)
 }

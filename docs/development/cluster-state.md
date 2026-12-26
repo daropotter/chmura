@@ -396,7 +396,8 @@ restarted meanwhile, no report names it, and `chmura logs` finds nothing.
 
 A deploy that the server runs itself has no such deadline yet, because the server
 could not stop the version. If its manifest declares `readiness-timeout`, it fails
-with the cause `agent-node-required` before anything of it runs. A `pending` deploy
+with the cause `agent-node-required` before anything of it runs. If its node was
+removed from the configuration only later, it keeps its deadline. A `pending` deploy
 has no deadline either.
 
 ### Restart of a failed application

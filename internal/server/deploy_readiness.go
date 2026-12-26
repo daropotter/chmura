@@ -77,7 +77,7 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 			return false, err
 		}
 	}
-	timeout, err := w.readinessTimeout(ctx, item)
+	timeout, _, err := w.readinessTimeout(ctx, item)
 	if errors.Is(err, state.ErrConflict) {
 		return true, nil // it has just ended
 	}
@@ -104,26 +104,27 @@ func (w DeployWorker) endOverdue(ctx context.Context, item state.DeployWork, ela
 	return true, ignoreConflict(err)
 }
 
-// readinessTimeout is the time that a deploy has. Another release of the server may
+// readinessTimeout is the time that a deploy has, and whether its manifest declares
+// it. Another release of the server may
 // not accept its manifest any more. An admitted deploy then gets the default for the
 // plan that it was admitted with. One that is not cannot run at all.
-func (w DeployWorker) readinessTimeout(ctx context.Context, item state.DeployWork) (time.Duration, error) {
+func (w DeployWorker) readinessTimeout(ctx context.Context, item state.DeployWork) (timeout time.Duration, declared bool, err error) {
 	revision, err := w.Store.GetRevision(ctx, item.Project.SpaceID, item.Project.ID, item.Selection.RevisionID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	prepared, err := prepareDeploy(item.Project, item.ClusterID, item.Selection, item.StartVersion, revision.Manifest)
 	if !errors.Is(err, ErrInvalidDeployManifest) {
-		return prepared.ReadinessTimeout, err
+		return prepared.ReadinessTimeout, prepared.ReadinessDeclared, err
 	}
 	if item.GenerationID == "" {
-		return manifest.DefaultReadinessTimeout(nil), nil
+		return manifest.DefaultReadinessTimeout(nil), false, nil
 	}
 	instance, err := k3s.LoadDeployInstanceRequest(ctx, w.Store, deployGeneration(item))
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return manifest.DefaultReadinessTimeout(&instance.Plan.Health), nil
+	return manifest.DefaultReadinessTimeout(&instance.Plan.Health), false, nil
 }
 
 func deployGeneration(item state.DeployWork) state.DeployGenerationSelection {

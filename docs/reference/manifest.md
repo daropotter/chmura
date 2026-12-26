@@ -311,7 +311,7 @@ deploy:
 | `batch.partitions` | integer | — | Split instances into N roughly equal batches. |
 | `floor` | integer | `instances.min` | Smallest ready count tolerated *during* rollout. `0` accepts downtime; it replaces the old "all-at-once" mode — one batch covering everything with `floor: 0`. |
 | `shutdown.grace-period` | duration | `30s` | Graceful shutdown window. |
-| `readiness-timeout` | duration | `5m`, or `startup-timeout` + `3m` if longer | Max time to become ready, including the image pull. Must be longer than `startup-timeout`. |
+| `readiness-timeout` | duration | `5m`, or `startup-timeout` + `3m` if longer | Max time to become ready, including the image pull. Must be longer than `startup-timeout`. Needs a node agent. |
 | `stabilization-period` | duration | `1m` | Observation after readiness before the next batch. |
 | `rollback` | enum | `automatic` | `automatic` · `manual` · `disabled`. |
 | `rollback-on` | list | *(defaults)* | Triggers: `readiness-failure`, `runtime-crash`, `health-failure`. |
