@@ -104,9 +104,10 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 		}
 	}()
 	var delivered [2][]deliveredAssignment
+	var assignments []state.NodeAssignment
 	deliver := func(first bool) error {
-		assignments, err := s.nodes.ListNodeAssignments(ctx, node.ID)
-		if err != nil {
+		var err error
+		if assignments, err = s.nodes.ListNodeAssignments(ctx, node.ID); err != nil {
 			return sessionError(ctx, err, "could not read the node's assignments")
 		}
 		retirements, err := s.nodes.ListNodeRetirements(ctx, node.ID)
@@ -172,9 +173,11 @@ func (s agentService) Session(stream grpc.BidiStreamingServer[agentv1.SessionReq
 				}
 				continue
 			}
-			if next.request.GetHeartbeat() == nil {
+			heartbeat := next.request.GetHeartbeat()
+			if heartbeat == nil {
 				continue
 			}
+			s.contacts.recordProblems(node.ID, assignments, heartbeat.GetStartProblems())
 			ack := &agentv1.SessionResponse{Message: &agentv1.SessionResponse_HeartbeatAck{HeartbeatAck: &agentv1.HeartbeatAck{}}}
 			if err := stream.Send(ack); err != nil {
 				return err

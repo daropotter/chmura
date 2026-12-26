@@ -91,6 +91,9 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 	if err := printProcessStatus(out, "", deploy.Restarts, process); err != nil {
 		return err
 	}
+	if err := printStartProblem(out, "", deploy.StartProblem); err != nil {
+		return err
+	}
 	for _, earlier := range status.EarlierVersions {
 		if _, err := fmt.Fprintf(out, "Earlier version still in place: %s (version %d), slot %q\n",
 			earlier.RevisionID, earlier.RevisionVersion, earlier.Slot); err != nil {
@@ -100,6 +103,9 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 			return err
 		}
 		if err := printProcessStatus(out, "  ", earlier.Restarts, earlier.Process); err != nil {
+			return err
+		}
+		if err := printStartProblem(out, "  ", earlier.StartProblem); err != nil {
 			return err
 		}
 	}

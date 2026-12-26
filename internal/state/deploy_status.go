@@ -10,6 +10,8 @@ type ProjectDeployStatus struct {
 	// NodeID is the node that the deploy is assigned to. It is empty without one.
 	NodeID  string
 	Process *DeployProcessStatus
+	// RunID is the operation that asked for the latest run: the deploy or a restart.
+	RunID string
 	// Restarts counts the restarts since the deploy. Process describes the latest one.
 	Restarts int64
 	// Earlier lists the versions of earlier deploys that are still in place.
@@ -25,6 +27,8 @@ type EarlierVersionStatus struct {
 	RevisionID      string
 	RevisionVersion int64
 	NodeID          string
+	// RunID is the operation that asked for the latest run: the deploy or a restart.
+	RunID string
 	// Restarts counts the restarts since its deploy. Process describes the latest one.
 	Restarts int64
 	Process  *DeployProcessStatus

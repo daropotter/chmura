@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,10 @@ type nodeWork struct {
 	retired map[int64]*retirement
 	reports []*pendingReport
 	wake    chan struct{}
+	// problems tell what holds the versions whose process has not started.
+	problems        map[int64]state.StartProblem
+	undecided       map[int64]bool // versions that no attempt has explained yet
+	problemsChanged bool           // since the last heartbeat
 }
 
 // retirement tracks one version whose process must stop. Its report has no
@@ -54,7 +59,8 @@ type pendingReport struct {
 func newNodeWork(ctx context.Context, supervisor *k3s.Supervisor, diagnostics io.Writer) *nodeWork {
 	return &nodeWork{ctx: ctx, supervisor: supervisor, diagnostics: diagnostics,
 		started: make(map[int64]context.CancelFunc), runs: make(map[int64]<-chan struct{}),
-		retired: make(map[int64]*retirement), wake: make(chan struct{}, 1)}
+		retired: make(map[int64]*retirement), wake: make(chan struct{}, 1),
+		problems: make(map[int64]state.StartProblem), undecided: make(map[int64]bool)}
 }
 
 // apply starts newly assigned work, stops supervising work that is no longer
@@ -73,6 +79,9 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 		if !assigned[version] {
 			cancel()
 			delete(w.started, version)
+			w.problemsChanged = w.problemsChanged || w.problems[version] != ""
+			delete(w.problems, version)
+			delete(w.undecided, version)
 		}
 	}
 	for _, assignment := range desired.GetAssignments() {
@@ -81,6 +90,9 @@ func (w *nodeWork) apply(desired *agentv1.DesiredState) {
 		}
 		ctx, cancel := context.WithCancel(w.ctx)
 		w.started[assignment.GetVersion()] = cancel
+		if assignment.GetRecordedProcess() == nil {
+			w.undecided[assignment.GetVersion()] = true
+		}
 		if w.supervisor == nil {
 			waiting++
 			continue
@@ -130,27 +142,29 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 	selection := state.DeployGenerationSelection{ProjectID: assignment.GetProjectId(), SlotID: assignment.GetSlotId(),
 		GenerationID: assignment.GetGenerationId(), OperationID: assignment.GetOperationId()}
 	var last string
-	var known state.StartProblem
 	for {
 		err := w.supervisor.RunAssignedDeploy(ctx, store, selection)
 		if err == nil || ctx.Err() != nil {
 			return
 		}
 		if errors.Is(err, errReportRefused) {
+			w.setProblem(ctx, assignment.GetVersion(), "")
 			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s stopped: %v.\n", selection.SlotID, selection.ProjectID, err)
 			return
 		}
 		if errors.Is(err, k3s.ErrInstancePreparing) {
-			known = ""
+			w.setProblem(ctx, assignment.GetVersion(), "")
+		}
+		var held *k3s.StartProblemError
+		if errors.As(err, &held) {
+			w.setProblem(ctx, assignment.GetVersion(), held.Problem)
 		}
 		// The text about one start problem stays the same, so only a change is told.
 		// A look that proved nothing is none.
-		if message := err.Error(); message != last && (known == "" || message != k3s.ErrInstanceUnavailable.Error()) {
+		if message := err.Error(); message != last && (message != k3s.ErrInstanceUnavailable.Error() || !w.hasProblem(assignment.GetVersion())) {
 			last = message
-			var held *k3s.StartProblemError
 			detail := ""
-			if errors.As(err, &held) {
-				known = held.Problem
+			if held != nil {
 				detail = fmt.Sprintf(" The runtime says: %q.", held.Detail)
 			}
 			fmt.Fprintf(w.diagnostics, "Assignment %s of project %s is retrying: %s.%s\n", selection.SlotID, selection.ProjectID, strings.ReplaceAll(message, "\n", "; "), detail)
@@ -161,6 +175,62 @@ func (w *nodeWork) run(ctx context.Context, assignment *agentv1.Assignment) {
 		case <-time.After(workRetryInterval):
 		}
 	}
+}
+
+// setProblem notes what holds a version, or nothing, for the next heartbeat. A run
+// that was canceled no longer knows.
+func (w *nodeWork) setProblem(ctx context.Context, version int64, problem state.StartProblem) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ctx.Err() != nil || w.problems[version] == problem && !w.undecided[version] {
+		return
+	}
+	delete(w.undecided, version)
+	if problem == "" {
+		delete(w.problems, version)
+	} else {
+		w.problems[version] = problem
+	}
+	w.problemsChanged = true
+	w.signal()
+}
+
+func (w *nodeWork) hasProblem(version int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.problems[version] != ""
+}
+
+var startProblemCauses = map[state.StartProblem]agentv1.StartProblemCause{
+	state.ImageNotFound:         agentv1.StartProblemCause_START_PROBLEM_CAUSE_IMAGE_NOT_FOUND,
+	state.ImageAccessDenied:     agentv1.StartProblemCause_START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED,
+	state.ImagePlatformMismatch: agentv1.StartProblemCause_START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH,
+	state.RegistryUnreachable:   agentv1.StartProblemCause_START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE,
+	state.RegistryRateLimited:   agentv1.StartProblemCause_START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED,
+	state.ImagePullFailed:       agentv1.StartProblemCause_START_PROBLEM_CAUSE_IMAGE_PULL_FAILED,
+	state.InsufficientCapacity:  agentv1.StartProblemCause_START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY,
+	state.NodeRejected:          agentv1.StartProblemCause_START_PROBLEM_CAUSE_NODE_REJECTED,
+	state.ContainerNotCreated:   agentv1.StartProblemCause_START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED,
+}
+
+// heartbeat lists all current start problems, and the versions that may have one that
+// this agent does not know yet. With onlyChanged it returns nil when the last heartbeat
+// already did.
+func (w *nodeWork) heartbeat(onlyChanged bool) *agentv1.Heartbeat {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if onlyChanged && !w.problemsChanged {
+		return nil
+	}
+	w.problemsChanged = false
+	heartbeat := &agentv1.Heartbeat{}
+	for _, version := range slices.Sorted(maps.Keys(w.problems)) {
+		heartbeat.StartProblems = append(heartbeat.StartProblems, &agentv1.StartProblem{Version: version, Cause: startProblemCauses[w.problems[version]]})
+	}
+	for _, version := range slices.Sorted(maps.Keys(w.undecided)) {
+		heartbeat.StartProblems = append(heartbeat.StartProblems, &agentv1.StartProblem{Version: version})
+	}
+	return heartbeat
 }
 
 // retire deletes the instance of one retired version, or only stops its process
@@ -366,6 +436,7 @@ func (s *assignedStore) RecordDeployProcess(ctx context.Context, _ state.DeployG
 		// the server. The report that decides the deploy repeats these facts and
 		// is refused if the server cannot accept them.
 		s.work.queue(report)
+		s.work.setProblem(ctx, s.version, "")
 	} else if err := s.report(ctx, report); err != nil {
 		return state.Process{}, false, err
 	}

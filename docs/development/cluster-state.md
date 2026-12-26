@@ -303,6 +303,14 @@ for the node of each version. With the default interval, up to about 15 seconds 
 normal for a connected agent. The time only informs. No decision depends on it, and it
 starts empty with the server.
 
+Each heartbeat lists every current [start problem](#start-problems) of the node, and
+the agent sends one more at once when the list changes. The server replaces what it
+knew about the node and keeps the last list while the agent is away. An agent that was
+restarted names the versions that it has not looked at yet, and the server keeps what it
+knew about those. It accepts only
+versions that are assigned to the node, and ignores a cause that it does not know. An
+agent of an earlier release lists nothing, and an earlier server ignores the list.
+
 When the server shuts down it ends open sessions at once, so a connected agent
 does not hold the server for its shutdown grace period.
 
@@ -383,17 +391,8 @@ it. It says so on standard error once, with the runtime's own text, and again wh
 the problem or another error of the attempt changes. The deploy still waits, because a
 registry can come back and an image can be pushed late.
 
-| Problem | What the node proved |
-| --- | --- |
-| `image-not-found` | The registry has no such image or digest. With a registry mirror on the node, only the mirror may have said so. |
-| `image-access-denied` | The registry refused the image. It may not exist, or it may need credentials: Docker Hub and ghcr.io give the same answer for both. A registry can also refuse the address of the node. |
-| `image-platform-mismatch` | The image has no variant for the node's operating system and CPU. |
-| `registry-unreachable` | The node got no connection to the registry, or its name is wrong. |
-| `registry-rate-limited` | The registry refuses more downloads for now. |
-| `image-pull-failed` | The node could not get the image for any other reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. |
-| `insufficient-capacity` | The node has too little free CPU or memory for the instance, or too many instances. |
-| `node-rejected` | The node refused the instance for another reason, for example a full disk. |
-| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. |
+[Why an application does not start](../cli.md#why-an-application-does-not-start) lists
+the problems. They claim only what the node proved.
 
 The container runtime gives the cause of a failed pull only as text. The agent
 recognizes the texts of k3s v1.34 and v1.35. A text that it does not know is
@@ -408,7 +407,8 @@ image whose start command does not exist counts as a process that exited
 except that its log usually says `exec format error`.
 
 A problem stays known until the node accepts an instance or its process starts. The
-short time between two attempts does not clear it.
+short time between two attempts does not clear it. `chmura status` shows it for the
+current version and for each earlier one, also when a restart cannot start.
 
 ### Readiness deadline of a deploy
 

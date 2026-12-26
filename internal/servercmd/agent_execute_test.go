@@ -97,6 +97,13 @@ func (r *nodeRuntime) awaitAttempt(t *testing.T) {
 	}
 }
 
+// setShape sets how the instances created from now on look.
+func (r *nodeRuntime) setShape(shape func(*corev1.Pod)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.shape = shape
+}
+
 // change replaces the status that the runtime reports for every instance.
 func (r *nodeRuntime) change(status func(*corev1.Pod)) {
 	r.mu.Lock()
@@ -216,10 +223,10 @@ func newNodeRuntime(t *testing.T) *nodeRuntime {
 					StartedAt: started, FinishedAt: started, ExitCode: 1, Reason: "Error"}}
 			}
 			pod.Status.ContainerStatuses, pod.CreationTimestamp = []corev1.ContainerStatus{container}, started
+			runtime.mu.Lock()
 			if runtime.shape != nil {
 				runtime.shape(&pod)
 			}
-			runtime.mu.Lock()
 			runtime.pods[pod.Name] = pod.DeepCopy()
 			runtime.mu.Unlock()
 			if runtime.onCreate != nil {

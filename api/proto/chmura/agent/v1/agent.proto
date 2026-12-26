@@ -56,8 +56,46 @@ message SessionResponse {
   }
 }
 
-// Heartbeat is sent by the agent at a regular interval.
-message Heartbeat {}
+// Heartbeat is sent by the agent at a regular interval, and also when its start
+// problems change.
+message Heartbeat {
+  // Every current assignment whose instance is held before its process starts, or
+  // may be. The list is complete, so it replaces the one of the earlier heartbeat.
+  repeated StartProblem start_problems = 1;
+}
+
+// StartProblem tells what holds the instance of one assignment. The agent keeps
+// trying, so it is no failure.
+message StartProblem {
+  // The assignment's version in the node's desired state.
+  int64 version = 1;
+  StartProblemCause cause = 2;
+}
+
+// StartProblemCause is what the node proved about an instance that does not start.
+enum StartProblemCause {
+  // The agent has not found out yet, for example after a restart. What was reported
+  // before still holds.
+  START_PROBLEM_CAUSE_UNSPECIFIED = 0;
+  // The registry has no such image or digest.
+  START_PROBLEM_CAUSE_IMAGE_NOT_FOUND = 1;
+  // The registry refused the image, which does not exist or needs credentials.
+  START_PROBLEM_CAUSE_IMAGE_ACCESS_DENIED = 2;
+  // The image has no variant for the node's operating system and CPU.
+  START_PROBLEM_CAUSE_IMAGE_PLATFORM_MISMATCH = 3;
+  // The node got no connection to the registry.
+  START_PROBLEM_CAUSE_REGISTRY_UNREACHABLE = 4;
+  // The registry refuses more downloads for now.
+  START_PROBLEM_CAUSE_REGISTRY_RATE_LIMITED = 5;
+  // The node could not get the image for any other reason.
+  START_PROBLEM_CAUSE_IMAGE_PULL_FAILED = 6;
+  // The node has no room for the instance.
+  START_PROBLEM_CAUSE_INSUFFICIENT_CAPACITY = 7;
+  // The node refused the instance for another reason.
+  START_PROBLEM_CAUSE_NODE_REJECTED = 8;
+  // The node could not create a container from the image.
+  START_PROBLEM_CAUSE_CONTAINER_NOT_CREATED = 9;
+}
 
 // HeartbeatAck confirms that the server received a heartbeat.
 message HeartbeatAck {}
