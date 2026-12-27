@@ -471,6 +471,9 @@ func (s *assignedStore) RecordTerminal(ctx context.Context, failure state.Proces
 		return err
 	}
 	s.process.Terminal = &failure.Terminal
+	if problem := k3s.TerminalStartProblem(failure.Terminal); problem != "" {
+		fmt.Fprintf(s.work.diagnostics, "Assignment %s of project %s did not start: %s. The runtime says: %q.\n", s.generation.SlotID, s.generation.Scope, problem, failure.StartDetail)
+	}
 	return nil
 }
 

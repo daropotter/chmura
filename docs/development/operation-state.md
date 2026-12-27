@@ -123,7 +123,8 @@ private.
 starting](../cli.md#why-an-application-does-not-start). While the deploy runs, it is what
 the node reported last. It is not part of the recorded progress, so it changes without a
 new `version`. After the cause `readiness-timeout` it is the recorded last one, if no
-process had started. It explains a failure but is no `failure-cause`.
+process had started. After `runtime-exit` it is `container-not-started` if the start
+command never ran. It explains a failure but is no `failure-cause`.
 
 Missing or invalid credentials return `401` with a Bearer challenge. Unknown
 IDs and internal operations return `404` after authentication.

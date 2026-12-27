@@ -51,7 +51,7 @@ func TestCompleteDeployStartupFailureCommitsBothReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := terminalObservation(process, state.ProcessStartupTimeout)
-	request.Failure = &failure
+	request.Failure, request.StartProblem = &failure, state.ContainerNotStarted
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +75,10 @@ func TestCompleteDeployStartupFailureCommitsBothReceipts(t *testing.T) {
 	final, changed, err := store.CompleteDeploy(ctx, request)
 	if err != nil || !changed || final.Status != state.OperationFailed || final.Version != request.OperationVersion+1 {
 		t.Fatalf("failure did not commit: %+v changed=%v error=%v", final, changed, err)
+	}
+	if progress, err := store.GetDeployProgress(ctx, request.Selection.OperationID); err != nil || progress.StartProblem != state.ContainerNotStarted ||
+		progress.FailureCause != string(state.ProcessStartupTimeout) {
+		t.Fatalf("the reason of the failure is lost: %+v error=%v", progress, err)
 	}
 	if got, changed, err := store.CompleteDeploy(ctx, request); err != nil || changed || !bytes.Equal(got.Result, final.Result) {
 		t.Fatalf("failure did not replay: %+v changed=%v error=%v", got, changed, err)

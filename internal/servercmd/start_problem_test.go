@@ -193,3 +193,60 @@ func TestADeployWithoutAnAgentTellsWhyItDoesNotStart(t *testing.T) {
 		t.Fatalf("the deploy did not tell why it waited: %s", output.String())
 	}
 }
+
+// The node has the image and creates the container, but its start command does not
+// exist. Such a deploy fails at once and has no logs, so it must tell the reason.
+func TestADeployTellsThatItsContainerDidNotStart(t *testing.T) {
+	const said = `exec: "/no-such-command": stat /no-such-command: no such file or directory`
+	for _, runner := range []string{"agent", "server"} {
+		t.Run(runner, func(t *testing.T) {
+			fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+			fixture.stopServer()
+			awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+			nodeID := ""
+			if runner == "agent" {
+				nodeID = fixture.nodeID
+			}
+			config, target := writeAgentDeployConfig(t, fixture, runtime, nodeID)
+			var diagnostics syncBuffer
+			endpoint, agentAddress, _, _ := runAgentListenerServerWith(t, &diagnostics, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+			if runner == "agent" {
+				startAgentConnectWith(t, &diagnostics, executorArgs(agentAddress, fixture, runtime)...)
+			}
+			// k3s v1.34 reports it like this, with a start time of zero.
+			runtime.setShape(func(pod *corev1.Pod) {
+				id := "containerd://" + string(pod.UID)
+				pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{{Name: pod.Spec.Containers[0].Name, ContainerID: id,
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: id, Reason: "StartError", ExitCode: 128,
+						StartedAt: metav1.Unix(0, 0), FinishedAt: metav1.Now(), Message: "failed to create containerd task: " + said}}}}}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			run := func(args ...string) (int, string) {
+				var output bytes.Buffer
+				code := cli.ExecuteContext(ctx, append(args, "--endpoint", endpoint, "--ca-cert", fixture.serverCert), &output, &output)
+				return code, output.String()
+			}
+			manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: 8080, protocol: tcp}\n    health:\n      check:\n        tcp: {port: web}\n", strings.Repeat("a", 64)))
+			code, deployed := run("deploy", target, "--file", manifest)
+			if code != cli.ExitError || !strings.Contains(deployed, `"runtime-exit"`) || !strings.Contains(deployed, `"container-not-started"`) {
+				t.Fatalf("deploy exited %d without the reason: %s", code, deployed)
+			}
+			if code, out := run("operation", "inspect", regexp.MustCompile(`op_\w+`).FindString(deployed)); code != cli.ExitOK || !strings.Contains(out, `"container-not-started"`) {
+				t.Fatalf("inspect exited %d without the reason: %s", code, out)
+			}
+			if code, out := run("status", target); code != cli.ExitOK || !strings.Contains(out, `"container-not-started"`) || strings.Contains(out, "Process start: recorded") {
+				t.Fatalf("status exited %d without the reason, or with a process that never started: %s", code, out)
+			}
+			// Only the operator of the node sees the runtime's own text.
+			if strings.Contains(deployed, "no-such-command") {
+				t.Fatalf("the runtime's text reached the user: %s", deployed)
+			}
+			for deadline := time.Now().Add(5 * time.Second); !strings.Contains(diagnostics.String(), "no such file or directory"); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the output of the %s does not tell what the runtime said: %s", runner, diagnostics.String())
+				}
+			}
+		})
+	}
+}

@@ -234,8 +234,13 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 	if err != nil {
 		return err
 	}
-	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, startedStore{w.Store, w.Contacts, request.Start.OperationID}, request)
+	store := &startedStore{DeployWorkerStore: w.Store, contacts: w.Contacts, operationID: request.Start.OperationID}
+	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, store, request)
 	w.Contacts.recordOwn(request.Start.OperationID, err)
+	if err == nil && store.failed != nil {
+		// The deploy has ended, so this is the only time to tell the operator.
+		return store.failed
+	}
 	return err
 }
 

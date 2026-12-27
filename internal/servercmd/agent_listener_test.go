@@ -116,12 +116,18 @@ func TestServeRejectsAnAgentListenerWithoutANodeCA(t *testing.T) {
 // and agent address. It drains further output so the server never blocks.
 func runAgentListenerServer(t *testing.T, args []string) (string, string, context.CancelFunc, <-chan int) {
 	t.Helper()
+	return runAgentListenerServerWith(t, io.Discard, args)
+}
+
+// runAgentListenerServerWith is runAgentListenerServer for tests that read diagnostics.
+func runAgentListenerServerWith(t *testing.T, diagnostics io.Writer, args []string) (string, string, context.CancelFunc, <-chan int) {
+	t.Helper()
 	reader, writer := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() {
 		defer writer.Close()
-		done <- Execute(ctx, args, writer, io.Discard)
+		done <- Execute(ctx, args, writer, diagnostics)
 	}()
 	t.Cleanup(func() {
 		cancel()

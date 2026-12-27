@@ -17,6 +17,9 @@ func TestEveryStartProblemIsExplained(t *testing.T) {
 			t.Errorf("%s is shown as %s", value, text)
 		}
 	}
+	if text := describeStartProblem("container-not-started"); !strings.Contains(text, "(") {
+		t.Errorf("a container that did not start is shown as %s", text)
+	}
 	// A newer server can name a problem that this CLI does not know.
 	if text := describeStartProblem("new\x1b[2J"); strings.Contains(text, "\x1b") {
 		t.Errorf("a value from the server reaches the terminal unquoted: %q", text)

@@ -40,7 +40,8 @@ func (s *Store) CompleteDeploy(ctx context.Context, request state.DeployCompleti
 		SlotID       string                     `json:"slot-id"`
 		GenerationID string                     `json:"generation-id"`
 		Cause        state.ProcessTerminalCause `json:"cause,omitempty"`
-	}{SlotID: selection.SlotID, GenerationID: selection.GenerationID, Cause: cause})
+		StartProblem state.StartProblem         `json:"start-problem,omitempty"`
+	}{SlotID: selection.SlotID, GenerationID: selection.GenerationID, Cause: cause, StartProblem: request.StartProblem})
 	if err != nil {
 		return state.Operation{}, false, fmt.Errorf("encode deploy result: %w", err)
 	}

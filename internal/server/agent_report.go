@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/state"
 )
 
@@ -121,7 +122,7 @@ func applyReport(ctx context.Context, store assignmentReportStore, assignment st
 		}
 	case facts.terminal != nil:
 		failure := terminalObservation(observation, "agent-startup-terminal-v1", *facts.terminal)
-		completion.Failure = &failure
+		completion.Failure, completion.StartProblem = &failure, k3s.TerminalStartProblem(failure.Terminal)
 	default:
 		return nil
 	}

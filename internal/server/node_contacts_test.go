@@ -152,11 +152,11 @@ func TestAProcessThatSomeoneElseRecordedEndsTheOwnProblem(t *testing.T) {
 	if got := contacts.startProblem("op_web"); got != state.ImageNotFound {
 		t.Fatalf("an attempt that proved nothing changed the problem to %q", got)
 	}
-	store := startedStore{overdueStore{}, contacts, "op_web"}
+	store := &startedStore{DeployWorkerStore: overdueStore{}, contacts: contacts, operationID: "op_web"}
 	if _, err := store.GetProcess(context.Background(), "prj_shop", "web/0", "op_web"); err == nil || contacts.startProblem("op_web") == "" {
 		t.Fatal("no process is recorded yet, so the problem still holds")
 	}
-	store = startedStore{overdueStore{bound: true}, contacts, "op_web"}
+	store.DeployWorkerStore = overdueStore{bound: true}
 	if _, err := store.GetProcess(context.Background(), "prj_shop", "web/0", "op_web"); err != nil || contacts.startProblem("op_web") != "" {
 		t.Fatal("the problem of a process that started is still known")
 	}

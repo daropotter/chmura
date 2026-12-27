@@ -51,6 +51,9 @@ type ProcessTerminalObservation struct {
 	Identity       []byte
 	StartedAt      time.Time
 	Terminal       ProcessTerminal
+	// StartDetail is the runtime's own text about a container that did not start, or
+	// empty. It is only for the operator of the node and is not retained.
+	StartDetail string
 }
 
 // ProcessObservation records owner-verified facts for the current generation.

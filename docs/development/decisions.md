@@ -506,4 +506,7 @@ once, which replaces the unfinished deploy.
   gives `image-pull-failed`. A new k3s release can change the texts, so check them
   with the k3s acceptance.
 - The server keeps the current problems in memory, as it does the last contact. Only a
-  deploy that ran out of time records its problem.
+  failed deploy records its problem.
+- `container-not-started` is the exception. The container already has an exit record, so
+  the deploy has failed and waiting would not help. The cause stays `runtime-exit`,
+  because a new cause would need a change of the state schema and of the protocol.

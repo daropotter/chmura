@@ -164,6 +164,9 @@ func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request De
 			completion.Failure = &startup.observation
 		}
 	}
+	if completion.Failure != nil {
+		completion.StartProblem = TerminalStartProblem(completion.Failure.Terminal)
+	}
 	result, changed, err := store.CompleteDeploy(ctx, completion)
 	if err != nil {
 		return state.Operation{}, fmt.Errorf("acknowledge deploy completion: %w", err)

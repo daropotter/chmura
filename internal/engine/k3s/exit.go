@@ -21,6 +21,8 @@ type InstanceExitError struct {
 	Reason          string
 	StartedAt       time.Time
 	FinishedAt      time.Time
+	// Message is the runtime's own text. It is not retained.
+	Message string
 }
 
 func (e *InstanceExitError) Error() string {
@@ -50,6 +52,6 @@ func reportedExit(pod *corev1.Pod, status corev1.ContainerStatus, ref Instance) 
 		return nil
 	}
 	return &InstanceExitError{Instance: ref, ResourceVersion: pod.ResourceVersion,
-		ExitCode: terminated.ExitCode, Reason: terminated.Reason,
+		ExitCode: terminated.ExitCode, Reason: terminated.Reason, Message: terminated.Message,
 		StartedAt: started.Time, FinishedAt: terminated.FinishedAt.Time}
 }
