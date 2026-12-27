@@ -487,9 +487,9 @@ starting. After a failed deploy they show the last one:
 | `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent or of the server that runs the application itself. |
 | `container-not-started` | The node could not run the start command. It may not exist in the image, or may not be executable. The deploy fails at once with the cause `runtime-exit` and has no logs. | Check the start command, then the output of the node's agent or of the server that runs the application itself. |
 
-Except after `container-not-started`, Chmura keeps trying, because a registry can come back. You do not have to wait for the
-end of a deploy: correct the image and deploy again, and the new deploy replaces the
-unfinished one. After several failed downloads the node waits up to 5 minutes before the
+Chmura keeps trying, because a registry can come back. Only `container-not-started` ends
+the deploy. You do not have to wait for the end of a deploy: correct the image and deploy
+again, and the new deploy replaces the unfinished one. After several failed downloads the node waits up to 5 minutes before the
 next one, so a new deploy can also be faster when you pushed the image late.
 
 No start problem means that the node reported none, not that there is none. The image
@@ -499,8 +499,8 @@ and its log usually says `exec format error`. A restart whose container does not
 also shows only `runtime-exit`, and the output of the agent tells the reason.
 
 A server without `agent-node-id` runs the application itself, so read the output of the
-server instead of an agent's. Such a deploy has no time limit and waits until the problem
-is gone. Solve the problem in place: push the image or make room. Do not deploy a
+server instead of an agent's. Unless it ended with `container-not-started`, such a deploy
+has no time limit and waits until the problem is gone. Solve the problem in place: push the image or make room. Do not deploy a
 corrected version there. The server cannot replace a version without an agent, so it
 refuses the new deploy with the cause `agent-node-required`, and the one that waited is
 canceled all the same. To deploy a corrected version, set `agent-node-id` first.

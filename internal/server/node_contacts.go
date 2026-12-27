@@ -160,11 +160,12 @@ type startedStore struct {
 }
 
 func (s *startedStore) CompleteDeploy(ctx context.Context, request state.DeployCompletion) (state.Operation, bool, error) {
-	operation, changed, err := s.DeployWorkerStore.CompleteDeploy(ctx, request)
-	if err == nil && changed && request.StartProblem != "" {
+	// The reply can get lost, and a deploy that failed gets no further attempt. The
+	// retained facts of an earlier attempt have no text.
+	if request.Failure != nil && request.Failure.StartDetail != "" {
 		s.failed = &k3s.StartProblemError{Problem: request.StartProblem, Detail: request.Failure.StartDetail}
 	}
-	return operation, changed, err
+	return s.DeployWorkerStore.CompleteDeploy(ctx, request)
 }
 
 func (s *startedStore) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, process state.ProcessObservation) (state.Process, bool, error) {

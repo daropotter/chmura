@@ -20,7 +20,8 @@ const maxStartProblemDetail = 2 << 10
 
 // StartProblemError tells what keeps an instance from starting its process. The
 // runtime keeps trying, or the next attempt creates a new instance, so it stays an
-// ErrInstanceUnavailable and is no evidence of a failed process.
+// ErrInstanceUnavailable and is no evidence of a failed process. A deploy worker also
+// uses it to tell why a deploy has failed, with the problem state.ContainerNotStarted.
 type StartProblemError struct {
 	Problem state.StartProblem
 	// Detail is the runtime's text. It uses engine terms and can differ between two

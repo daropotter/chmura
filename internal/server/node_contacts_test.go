@@ -161,3 +161,20 @@ func TestAProcessThatSomeoneElseRecordedEndsTheOwnProblem(t *testing.T) {
 		t.Fatal("the problem of a process that started is still known")
 	}
 }
+
+type lostCompletion struct{ overdueStore }
+
+func (lostCompletion) CompleteDeploy(context.Context, state.DeployCompletion) (state.Operation, bool, error) {
+	return state.Operation{}, false, errors.New("lost reply")
+}
+
+// The failure can be recorded although the reply is lost. The deploy is then over, so
+// no later attempt can tell what the runtime said.
+func TestTheServerKeepsWhyAContainerDidNotStartWithoutAReply(t *testing.T) {
+	store := &startedStore{DeployWorkerStore: lostCompletion{}}
+	_, _, _ = store.CompleteDeploy(context.Background(), state.DeployCompletion{StartProblem: state.ContainerNotStarted,
+		Failure: &state.ProcessTerminalObservation{StartDetail: "StartError: no such file or directory"}})
+	if store.failed == nil || !strings.Contains(store.failed.Detail, "no such file or directory") {
+		t.Fatalf("the reason is lost: %+v", store.failed)
+	}
+}

@@ -107,3 +107,18 @@ func TestARestartedAgentListsNothingBeforeItKnowsItsVersions(t *testing.T) {
 		<-done
 	})
 }
+
+// The server can fail the deploy although its answer gets lost. It then no longer lists
+// the version, so the agent stops waiting and never gets another chance.
+func TestTheAgentTellsWhyAContainerDidNotStartWithoutAnAnswer(t *testing.T) {
+	var diagnostics strings.Builder
+	work := newNodeWork(context.Background(), nil, &diagnostics)
+	store := newAssignedStore(work, &agentv1.Assignment{Version: 1, ProjectId: "prj_shop", SlotId: "web/0", RecordedProcess: &agentv1.RecordedProcess{}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := store.RecordTerminal(ctx, state.ProcessTerminalObservation{StartDetail: "StartError: no such file or directory",
+		Terminal: state.ProcessTerminal{Cause: state.ProcessExited, Evidence: []byte(`{"version":1,"engine":"k3s","runtime-exit":{"reason":"StartError"}}`)}})
+	if err == nil || !strings.Contains(diagnostics.String(), "no such file or directory") {
+		t.Fatalf("error %v, output %q", err, diagnostics.String())
+	}
+}

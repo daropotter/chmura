@@ -45,4 +45,8 @@ func TestStatusNamesTheProblemOfAFailedDeployUnlessItStarted(t *testing.T) {
 	if out := status("", "image-not-found", &api.DeployProcessStatus{}); strings.Contains(out, "image-not-found") {
 		t.Errorf("a process that started still has a start problem: %s", out)
 	}
+	// Its own end is not what failed the deploy.
+	if out := status("", "image-not-found", &api.DeployProcessStatus{TerminalCause: "runtime-exit"}); strings.Contains(out, "image-not-found") || !strings.Contains(out, "Process start: recorded") {
+		t.Errorf("a process that ran looks like one that never started: %s", out)
+	}
 }

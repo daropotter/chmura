@@ -237,9 +237,9 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 	store := &startedStore{DeployWorkerStore: w.Store, contacts: w.Contacts, operationID: request.Start.OperationID}
 	_, err = (k3s.DeployOwner{Slots: w.Slots, Supervisor: supervisor}).Run(ctx, store, request)
 	w.Contacts.recordOwn(request.Start.OperationID, err)
-	if err == nil && store.failed != nil {
+	if store.failed != nil {
 		// The deploy has ended, so this is the only time to tell the operator.
-		return store.failed
+		return errors.Join(err, store.failed)
 	}
 	return err
 }
