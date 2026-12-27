@@ -485,7 +485,7 @@ starting. After a failed deploy they show the last one:
 | `insufficient-capacity` | The node has too little free CPU or memory for one more instance, or too many instances. During an update the earlier version keeps its share. | Make room on the node. |
 | `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent, or of the server if it runs the application itself. |
 | `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent or of the server that runs the application itself. |
-| `container-not-started` | The node could not run the start command. It may not exist in the image, or may not be executable. The deploy fails at once with the cause `runtime-exit` and has no logs. | Check the start command, then the output of the node's agent or of the server that runs the application itself. |
+| `container-not-started` | The node could not run the start command. It may not exist in the image, or may not be executable, or the working directory of the image is wrong. The deploy fails at once with the cause `runtime-exit` and has no logs. | Check the start command and the working directory, then the output of the node's agent or of the server that runs the application itself. |
 
 Chmura keeps trying, because a registry can come back. Only `container-not-started` ends
 the deploy. You do not have to wait for the end of a deploy: correct the image and deploy

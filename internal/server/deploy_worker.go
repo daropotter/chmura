@@ -239,7 +239,7 @@ func (w DeployWorker) execute(ctx context.Context, clusterID string, request k3s
 	w.Contacts.recordOwn(request.Start.OperationID, err)
 	if store.failed != nil {
 		// The deploy has ended, so this is the only time to tell the operator.
-		return errors.Join(err, store.failed)
+		return errors.Join(err, fmt.Errorf("the application did not start: %w", store.failed))
 	}
 	return err
 }

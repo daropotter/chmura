@@ -247,6 +247,9 @@ func TestADeployTellsThatItsContainerDidNotStart(t *testing.T) {
 					t.Fatalf("the output of the %s does not tell what the runtime said: %s", runner, diagnostics.String())
 				}
 			}
+			if !strings.Contains(diagnostics.String(), "did not start") {
+				t.Fatalf("the output of the %s looks like that of a deploy that still waits: %s", runner, diagnostics.String())
+			}
 		})
 	}
 }
