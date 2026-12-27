@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/state"
 )
 
@@ -17,6 +22,8 @@ type NodeContacts struct {
 	// problems holds the last complete list of each node by operation. Every
 	// deploy and every restart is an operation of its own.
 	problems map[string]map[string]state.StartProblem
+	// own holds the problems of the deploys that the server runs itself.
+	own map[string]state.StartProblem
 }
 
 func (c *NodeContacts) record(nodeID string) {
@@ -100,5 +107,69 @@ func (c *NodeContacts) startProblem(operationID string) state.StartProblem {
 			return problem
 		}
 	}
-	return ""
+	return c.own[operationID]
+}
+
+// recordOwn notes what an attempt of the server to run a deploy itself showed. An
+// attempt that proved nothing about the instance changes nothing.
+func (c *NodeContacts) recordOwn(operationID string, attempt error) {
+	var held *k3s.StartProblemError
+	switch {
+	case c == nil:
+	case errors.As(attempt, &held):
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.own == nil {
+			c.own = make(map[string]state.StartProblem)
+		}
+		c.own[operationID] = held.Problem
+	case errors.Is(attempt, k3s.ErrInstancePreparing):
+		c.clearOwn(operationID)
+	}
+}
+
+func (c *NodeContacts) clearOwn(operationID string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.own, operationID)
+}
+
+// keepOwn forgets the problems of all other deploys, which have ended.
+func (c *NodeContacts) keepOwn(open []state.DeployWork) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.own, func(operationID string, _ state.StartProblem) bool {
+		return !slices.ContainsFunc(open, func(item state.DeployWork) bool { return item.Selection.OperationID == operationID })
+	})
+}
+
+// startedStore clears the problem of a deploy once its process is recorded. The
+// server then watches that process until it is ready, before its attempt ends.
+type startedStore struct {
+	DeployWorkerStore
+	contacts    *NodeContacts
+	operationID string
+}
+
+func (s startedStore) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, process state.ProcessObservation) (state.Process, bool, error) {
+	recorded, changed, err := s.DeployWorkerStore.RecordDeployProcess(ctx, selection, process)
+	if err == nil {
+		s.contacts.clearOwn(s.operationID)
+	}
+	return recorded, changed, err
+}
+
+// GetProcess covers a process that a node's agent recorded.
+func (s startedStore) GetProcess(ctx context.Context, scope, slotID, generationID string) (state.Process, error) {
+	process, err := s.DeployWorkerStore.GetProcess(ctx, scope, slotID, generationID)
+	if err == nil {
+		s.contacts.clearOwn(s.operationID)
+	}
+	return process, err
 }

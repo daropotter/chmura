@@ -243,8 +243,10 @@ configuration supplies the project's k3s access and fixed placement.
 ```
 
 Relative kubeconfig paths resolve from the configuration file's directory. The
-kubeconfig uses its current context and must allow creating, reading and
-watching Pods in the existing namespace. The server must be able to reach the
+kubeconfig uses its current context and must allow creating, reading,
+watching and deleting Pods in the existing namespace. Without permission to delete them,
+an instance that the node rejected, for example because it is full, stays and the
+deployment cannot continue. The server must be able to reach the
 Pod address for the manifest's HTTP or TCP readiness check. Use a prebuilt
 image declared by digest in `chmura.yaml`.
 
@@ -318,12 +320,13 @@ not since the server started. The CLI prints it as `last contact 12s ago`.
 restart, whose process does not start. The CLI prints it as `Start problem:` with a
 short explanation. [Why an application does not
 start](../cli.md#why-an-application-does-not-start) lists the values. The field is absent when a process is
-recorded, when the node reported no problem, and when the server runs the deploy
-itself. After a deploy ran out of time, `operation` has the `start-problem` that the
-failure recorded instead. A late report can still name a process, and then the CLI no
-longer prints it. Otherwise it prints `Last start problem:`. It can appear next to a `succeeded` deployment. A later restart then cannot
-start, and the agent keeps trying without a limit. While the agent is away the value
-is as old as the last contact.
+recorded and when the node reported no problem. It can appear next to a `succeeded`
+deployment. A later restart then cannot start, and the agent keeps trying without a
+limit. While the agent is away the value is as old as the last contact.
+
+After a deploy ran out of time, `operation` has the `start-problem` that the failure
+recorded instead. The CLI prints it as `Last start problem:`, unless a late report named
+a process.
 
 `earlier-versions` lists the versions of earlier deploys that are
 [still in place](cluster-state.md#retirement-of-replaced-generations): during an

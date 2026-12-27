@@ -98,6 +98,15 @@ func (s Supervisor) lostTerminal(ctx context.Context, store AssignedDeployStore,
 // rejectedInstanceDelay spaces out new attempts while a node rejects instances.
 const rejectedInstanceDelay = 10 * time.Second
 
+// afterFailedStart lets the next attempt start anew when the node rejected the
+// instance. The attempt failed with cause, and no process of it is recorded.
+func (s Supervisor) afterFailedStart(ctx context.Context, store deployProcessStore, selection state.DeployGenerationSelection, identity PodIdentity, cause error) error {
+	if _, err := store.GetProcess(ctx, selection.ProjectID, selection.SlotID, selection.GenerationID); !errors.Is(err, state.ErrNotFound) {
+		return cause
+	}
+	return errors.Join(cause, s.removeRejected(ctx, identity))
+}
+
 // removeRejected deletes an instance that stopped before its container ever
 // started, for example because the node had no room for it. It never starts
 // again, so the next attempt has to create a new one.

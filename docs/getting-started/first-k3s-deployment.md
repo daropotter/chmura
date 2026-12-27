@@ -8,7 +8,7 @@ procedure was verified on k3s `v1.35.10+k3s1`.
 You need Go 1.25 or newer, Make, OpenSSL, and `kubectl`. Use a kubeconfig whose
 current context selects the test cluster. The node needs access to Docker Hub
 to pull the image. The kubeconfig must allow creating and deleting the demo
-namespace, creating, reading, and watching Pods, and reading their logs.
+namespace, creating, reading, watching, and deleting Pods, and reading their logs.
 
 ## Build and initialize the server
 

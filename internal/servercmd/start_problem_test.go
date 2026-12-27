@@ -11,10 +11,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/daropotter/chmura/internal/cli"
 )
@@ -125,4 +127,69 @@ func TestStatusTellsWhyAVersionDoesNotStart(t *testing.T) {
 	restarted[slices.Index(restarted, "--agent-listen")+1] = agentAddress
 	endpoint, _, _, _ = runAgentListenerServer(t, restarted)
 	awaitStatus("a new server must learn the reasons", both)
+}
+
+// Without a node's agent the server runs the deploy itself. Such a deploy has no time
+// limit, so the reason is the only sign that it cannot finish.
+func TestADeployWithoutAnAgentTellsWhyItDoesNotStart(t *testing.T) {
+	fixture, runtime := enrollAgent(t), newNodeRuntime(t)
+	fixture.stopServer()
+	awaitExit(t, fixture.serverDone, 130, 5*time.Second, "first server")
+	config, target := writeAgentDeployConfig(t, fixture, runtime, "")
+	endpoint, _, _, _ := runAgentListenerServer(t, append(slices.Clone(fixture.serveArgs), "--deploy-config", config))
+	// It accepts connections, but is not ready until then.
+	var ready atomic.Bool
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(app.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	awaitStatus := func(matches func(string) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			var out, diagnostics bytes.Buffer
+			if code := cli.ExecuteContext(ctx, []string{"status", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert}, &out, &diagnostics); code != cli.ExitOK {
+				t.Fatalf("status exited %d: %s", code, diagnostics.String())
+			}
+			if matches(out.String()) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("unexpected status: %s", out.String())
+			}
+		}
+	}
+	manifest := writeTestFile(t, "chmura.yaml", fmt.Sprintf("version: 1\nname: shop\napplications:\n  web:\n    source: {image: ghcr.io/acme/web@sha256:%s}\n    ports:\n      web: {number: %d, protocol: http}\n    health:\n      check:\n        http: {port: web, path: /}\n        interval: 50ms\n",
+		strings.Repeat("a", 64), app.Listener.Addr().(*net.TCPAddr).Port))
+	runtime.setShape(func(pod *corev1.Pod) { pod.Status = waitingForImage(pod, "ErrImagePull") })
+	var output syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- cli.ExecuteContext(ctx, []string{"deploy", target, "--endpoint", endpoint, "--ca-cert", fixture.serverCert, "--file", manifest}, &output, &output)
+	}()
+	awaitStatus(func(status string) bool { return strings.Contains(status, `Start problem: "image-not-found"`) })
+	// The node then rejects the instance. Such an instance never starts, so the server
+	// has to create a new one when there is room again.
+	runtime.setShape(nil)
+	runtime.change(func(pod *corev1.Pod) {
+		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+		pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OutOfcpu"}
+	})
+	// The new process starts, and the server waits for its readiness.
+	awaitStatus(func(status string) bool {
+		return strings.Contains(status, "Process start: recorded") && !strings.Contains(status, "Start problem")
+	})
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), "no longer reported"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the deploy still shows a problem that is over: %s", output.String())
+		}
+	}
+	ready.Store(true)
+	awaitExit(t, done, cli.ExitOK, 15*time.Second, "deploy")
+	if !strings.Contains(output.String(), `"image-not-found"`) {
+		t.Fatalf("the deploy did not tell why it waited: %s", output.String())
+	}
 }

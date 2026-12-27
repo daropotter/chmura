@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/daropotter/chmura/internal/api/agentv1"
+	"github.com/daropotter/chmura/internal/engine/k3s"
 	"github.com/daropotter/chmura/internal/state"
 )
 
@@ -129,5 +132,32 @@ func TestAnOverdueDeployRecordsWhyItDidNotStart(t *testing.T) {
 				t.Fatalf("recorded %q, want %q", failed.StartProblem, test.want)
 			}
 		})
+	}
+}
+
+func TestAnAcceptedInstanceEndsTheOwnProblem(t *testing.T) {
+	contacts := &NodeContacts{}
+	contacts.recordOwn("op_web", &k3s.StartProblemError{Problem: state.InsufficientCapacity})
+	contacts.recordOwn("op_web", fmt.Errorf("bind the process: %w", k3s.ErrInstancePreparing))
+	if got := contacts.startProblem("op_web"); got != "" {
+		t.Fatalf("the node prepares a new instance, but %q still shows", got)
+	}
+}
+
+// The agent of a node can record the process of a deploy that the server took over.
+func TestAProcessThatSomeoneElseRecordedEndsTheOwnProblem(t *testing.T) {
+	contacts := &NodeContacts{}
+	contacts.recordOwn("op_web", &k3s.StartProblemError{Problem: state.ImageNotFound})
+	contacts.recordOwn("op_web", errors.New("the runtime does not answer"))
+	if got := contacts.startProblem("op_web"); got != state.ImageNotFound {
+		t.Fatalf("an attempt that proved nothing changed the problem to %q", got)
+	}
+	store := startedStore{overdueStore{}, contacts, "op_web"}
+	if _, err := store.GetProcess(context.Background(), "prj_shop", "web/0", "op_web"); err == nil || contacts.startProblem("op_web") == "" {
+		t.Fatal("no process is recorded yet, so the problem still holds")
+	}
+	store = startedStore{overdueStore{bound: true}, contacts, "op_web"}
+	if _, err := store.GetProcess(context.Background(), "prj_shop", "web/0", "op_web"); err != nil || contacts.startProblem("op_web") != "" {
+		t.Fatal("the problem of a process that started is still known")
 	}
 }

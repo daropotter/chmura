@@ -159,7 +159,7 @@ func (o DeployOwner) run(ctx context.Context, store DeployOwnerStore, request De
 		if _, err := o.Supervisor.AwaitDeployReadiness(ctx, store, selection, created.Identity); err != nil {
 			var startup *deployStartupError
 			if !errors.As(err, &startup) {
-				return state.Operation{}, err
+				return state.Operation{}, o.Supervisor.afterFailedStart(ctx, store, selection, created.Identity, err)
 			}
 			completion.Failure = &startup.observation
 		}

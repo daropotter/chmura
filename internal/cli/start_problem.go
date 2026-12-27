@@ -13,10 +13,10 @@ var startProblems = map[string]string{
 	"image-platform-mismatch": "the image has no variant for the operating system and CPU of the node",
 	"registry-unreachable":    "the node cannot connect to the image registry, or its name is wrong",
 	"registry-rate-limited":   "the registry refuses more downloads for now",
-	"image-pull-failed":       "the node could not get the image; the output of its agent tells more",
+	"image-pull-failed":       "the node could not get the image; the output of the agent or server that runs it tells more",
 	"insufficient-capacity":   "the node has too little free CPU or memory, or too many instances",
-	"node-rejected":           "the node refused to run it; the output of its agent tells more",
-	"container-not-created":   "the node could not create a container from the image; the output of its agent tells more",
+	"node-rejected":           "the node refused to run it; the output of the agent or server that runs it tells more",
+	"container-not-created":   "the node could not create a container from the image; the output of the agent or server that runs it tells more",
 }
 
 // describeStartProblem quotes the value, which a newer server may have added, and

@@ -481,10 +481,10 @@ starting. After a failed deploy they show the last one:
 | `image-platform-mismatch` | The image has no variant for the operating system and CPU of the node. | Build the image for the node as well. |
 | `registry-unreachable` | The node cannot connect to the registry, or the name of the registry is wrong. | Check the name, then the network of the node. |
 | `registry-rate-limited` | The registry refuses more downloads for now. | Wait, or use another registry. |
-| `image-pull-failed` | The node could not get the image for another reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. | Read the output of the node's agent. |
+| `image-pull-failed` | The node could not get the image for another reason, for example a full disk, an untrusted certificate, or an error of a registry mirror or a download host. | Read the output of the node's agent, or of the server if it runs the application itself. |
 | `insufficient-capacity` | The node has too little free CPU or memory for one more instance, or too many instances. During an update the earlier version keeps its share. | Make room on the node. |
-| `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent. |
-| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent. |
+| `node-rejected` | The node refused the instance for another reason, for example a full disk. | Read the output of the node's agent, or of the server if it runs the application itself. |
+| `container-not-created` | The node has the image but could not create a container from it, for example because the image names no command. | Check the image, then the output of the node's agent or of the server that runs the application itself. |
 
 Chmura keeps trying, because a registry can come back. You do not have to wait for the
 end of a deploy: correct the image and deploy again, and the new deploy replaces the
@@ -493,10 +493,16 @@ next one, so a new deploy can also be faster when you pushed the image late.
 
 No start problem means that the node reported none, not that there is none. The image
 may still be downloading, the agent may be away, or it may be older than this feature. A
-version that the server runs itself, without `agent-node-id`, shows none yet. A start
-command that does not exist ends as a process that exited (`runtime-exit`) without logs.
-An image that was built only for another CPU ends the same way, and its log usually says
-`exec format error`.
+start command that does not exist ends as a process that exited (`runtime-exit`) without
+logs. An image that was built only for another CPU ends the same way, and its log usually
+says `exec format error`.
+
+A server without `agent-node-id` runs the application itself, so read the output of the
+server instead of an agent's. Such a deploy has no time limit and waits until the problem
+is gone. Solve the problem in place: push the image or make room. Do not deploy a
+corrected version there. The server cannot replace a version without an agent, so it
+refuses the new deploy with the cause `agent-node-required`, and the one that waited is
+canceled all the same. To deploy a corrected version, set `agent-node-id` first.
 
 A start problem next to a `succeeded` deployment belongs to a later restart that cannot
 start. The agent keeps trying without a limit.
