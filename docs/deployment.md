@@ -375,11 +375,17 @@ Resolve it explicitly:
 No changes were applied.
 ```
 
-`surge` needs room for the extra instances, which only the server knows. It is
-checked during planning **and** again before each batch. No room is a hard stop
-with the shortfall printed — Chmura never waits and hopes space frees up. Surge
-is not an exception to `max`: the extra instances count against it like any
-other.
+`surge` needs room for the extra instances, which only the server knows. The design
+is to check it during planning **and** again before each batch, and to stop with the
+shortfall printed when there is no room. Surge is not an exception to `max`: the
+extra instances count against it like any other.
+
+!!! note "Not checked yet"
+    Today the server does not check the room. A deploy that finds none waits with the
+    start problem
+    [`insufficient-capacity`](cli.md#why-an-application-does-not-start) and goes on
+    when there is room. A deploy that a node's agent runs ends with
+    `readiness-timeout` if that takes too long.
 
 ### Readiness, stabilization, rollback
 
