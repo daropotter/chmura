@@ -124,6 +124,14 @@ func TestAnInstanceWithoutAProcessTellsWhatHoldsItsStart(t *testing.T) {
 	}
 }
 
+func TestTheDetailOfAStartProblemKeepsTheTextAfterAnAddress(t *testing.T) {
+	var held *StartProblemError
+	err := startProblem(state.ImagePullFailed, "ErrImagePull", "GET request to https://mirror.example/v2/web?ns=ghcr.io: 403 Forbidden")
+	if want := "https://mirror.example/v2/web?...: 403 Forbidden"; !errors.As(err, &held) || !strings.HasSuffix(held.Detail, want) {
+		t.Fatalf("got %q, want it to end with %q", held.Detail, want)
+	}
+}
+
 func TestTheDetailOfAStartProblemHoldsNoAddressParameters(t *testing.T) {
 	pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{Name: "app",
 		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull",

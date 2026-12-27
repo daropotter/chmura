@@ -123,8 +123,9 @@ func pullProblem(message string) state.StartProblem {
 	return state.ImagePullFailed
 }
 
-// addressParameters can hold the signature of a download address.
-var addressParameters = regexp.MustCompile(`\?[^\s"]+`)
+// addressParameters can hold the signature of a download address. A colon at the end
+// belongs to the text around the address.
+var addressParameters = regexp.MustCompile(`\?[^\s"]*[^\s":]`)
 
 func startProblem(problem state.StartProblem, reason, message string) error {
 	detail := addressParameters.ReplaceAllString(reason+": "+message, "?...")
