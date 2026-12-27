@@ -13,7 +13,7 @@ type OperationSnapshot struct {
 	Version      int64  `json:"version"`
 	FailureCause string `json:"failure-cause,omitempty"`
 	// StartProblem is what keeps the process of a deploy from starting, or what kept
-	// it when the deploy ran out of time. It can change without a new version.
+	// it when the deploy failed. It can change without a new version.
 	StartProblem string `json:"start-problem,omitempty"`
 }
 

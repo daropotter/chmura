@@ -116,6 +116,8 @@ type DeployCompletion struct {
 	OperationVersion int64
 	IdempotencyKey   string
 	Failure          *ProcessTerminalObservation
+	// StartProblem explains a failure whose process never started, or is empty.
+	StartProblem StartProblem
 }
 
 // DeployWork describes a current accepted deployment that can be dispatched.

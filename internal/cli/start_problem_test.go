@@ -17,6 +17,9 @@ func TestEveryStartProblemIsExplained(t *testing.T) {
 			t.Errorf("%s is shown as %s", value, text)
 		}
 	}
+	if text := describeStartProblem("container-not-started"); !strings.Contains(text, "(") {
+		t.Errorf("a container that did not start is shown as %s", text)
+	}
 	// A newer server can name a problem that this CLI does not know.
 	if text := describeStartProblem("new\x1b[2J"); strings.Contains(text, "\x1b") {
 		t.Errorf("a value from the server reaches the terminal unquoted: %q", text)
@@ -41,5 +44,9 @@ func TestStatusNamesTheProblemOfAFailedDeployUnlessItStarted(t *testing.T) {
 	// The process can start just after the deadline.
 	if out := status("", "image-not-found", &api.DeployProcessStatus{}); strings.Contains(out, "image-not-found") {
 		t.Errorf("a process that started still has a start problem: %s", out)
+	}
+	// Its own end is not what failed the deploy.
+	if out := status("", "image-not-found", &api.DeployProcessStatus{TerminalCause: "runtime-exit"}); strings.Contains(out, "image-not-found") || !strings.Contains(out, "Process start: recorded") {
+		t.Errorf("a process that ran looks like one that never started: %s", out)
 	}
 }

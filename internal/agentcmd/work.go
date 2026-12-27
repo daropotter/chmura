@@ -467,6 +467,10 @@ func (s *assignedStore) RecordTerminal(ctx context.Context, failure state.Proces
 		}
 		report.StartupFailure = &agentv1.StartupFailure{Cause: cause, OccurredAt: occurred, Evidence: evidence}
 	}
+	// The answer can get lost, and the server no longer lists a failed version.
+	if problem := k3s.TerminalStartProblem(failure.Terminal); problem != "" {
+		fmt.Fprintf(s.work.diagnostics, "Assignment %s of project %s did not start: %s. The runtime says: %q.\n", s.generation.SlotID, s.generation.Scope, problem, failure.StartDetail)
+	}
 	if err := s.report(ctx, report); err != nil {
 		return err
 	}

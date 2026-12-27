@@ -326,7 +326,8 @@ limit. While the agent is away the value is as old as the last contact.
 
 After a deploy ran out of time, `operation` has the `start-problem` that the failure
 recorded instead. The CLI prints it as `Last start problem:`, unless a late report named
-a process.
+a process. A deploy whose start command never ran keeps `container-not-started` next to
+its process facts, and the CLI prints `Process start: failed`.
 
 `earlier-versions` lists the versions of earlier deploys that are
 [still in place](cluster-state.md#retirement-of-replaced-generations): during an

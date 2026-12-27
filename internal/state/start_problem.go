@@ -4,7 +4,8 @@ import "slices"
 
 // StartProblem names what keeps an instance from starting its process, as far as
 // the node proved it. It explains a deploy or a restart that waits. It never ends
-// one, because most problems can go away.
+// one, because most problems can go away. Only ContainerNotStarted explains a deploy
+// that has failed already.
 type StartProblem string
 
 const (
@@ -30,10 +31,14 @@ const (
 	// ContainerNotCreated means that the node has the image, but could not create a
 	// container from it.
 	ContainerNotCreated StartProblem = "container-not-created"
+	// ContainerNotStarted means that the node created the container, but could not
+	// start its process, for example because the command does not exist. The runtime
+	// does not try again, so the instance counts as one that exited.
+	ContainerNotStarted StartProblem = "container-not-started"
 )
 
 // Known tells whether this release has a name for the problem.
 func (p StartProblem) Known() bool {
 	return slices.Contains([]StartProblem{ImageNotFound, ImageAccessDenied, ImagePlatformMismatch, RegistryUnreachable, RegistryRateLimited,
-		ImagePullFailed, InsufficientCapacity, NodeRejected, ContainerNotCreated}, p)
+		ImagePullFailed, InsufficientCapacity, NodeRejected, ContainerNotCreated, ContainerNotStarted}, p)
 }

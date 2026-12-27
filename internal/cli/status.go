@@ -88,15 +88,18 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 	if err := printNodeStatus(out, "", deploy.Node); err != nil {
 		return err
 	}
-	if err := printProcessStatus(out, "", deploy.Restarts, process); err != nil {
+	// A failed deploy keeps its last start problem. The process can still have started
+	// after a deadline, but one that ended the deploy itself did not.
+	problem := deploy.Operation.StartProblem
+	neverStarted := problem != "" && process != nil && process.TerminalCause != "" && process.TerminalCause == deploy.Operation.FailureCause
+	if err := printProcessStatus(out, "", deploy.Restarts, process, neverStarted); err != nil {
 		return err
 	}
 	if err := printStartProblem(out, "Start problem", deploy.StartProblem); err != nil {
 		return err
 	}
-	// A failed deploy keeps its last one, but the process can still have started later.
-	if process == nil {
-		if err := printStartProblem(out, "Last start problem", deploy.Operation.StartProblem); err != nil {
+	if process == nil || neverStarted {
+		if err := printStartProblem(out, "Last start problem", problem); err != nil {
 			return err
 		}
 	}
@@ -108,7 +111,7 @@ func printProjectStatus(out io.Writer, target apiclient.DeployTarget, status api
 		if err := printNodeStatus(out, "  ", earlier.Node); err != nil {
 			return err
 		}
-		if err := printProcessStatus(out, "  ", earlier.Restarts, earlier.Process); err != nil {
+		if err := printProcessStatus(out, "  ", earlier.Restarts, earlier.Process, false); err != nil {
 			return err
 		}
 		if err := printStartProblem(out, "  Start problem", earlier.StartProblem); err != nil {
@@ -130,7 +133,7 @@ func printNodeStatus(out io.Writer, indent string, node *api.NodeStatus) error {
 	return err
 }
 
-func printProcessStatus(out io.Writer, indent string, restarts int64, process *api.DeployProcessStatus) error {
+func printProcessStatus(out io.Writer, indent string, restarts int64, process *api.DeployProcessStatus, neverStarted bool) error {
 	if restarts > 0 {
 		if _, err := fmt.Fprintf(out, "%sRestarts: %d\n", indent, restarts); err != nil {
 			return err
@@ -144,7 +147,11 @@ func printProcessStatus(out io.Writer, indent string, restarts int64, process *a
 	if process.EverReady {
 		ready = "yes"
 	}
-	if _, err := fmt.Fprintf(out, "%sProcess start: recorded\n%sFirst readiness recorded: %s\n", indent, indent, ready); err != nil {
+	start := "recorded"
+	if neverStarted {
+		start = "failed"
+	}
+	if _, err := fmt.Fprintf(out, "%sProcess start: %s\n%sFirst readiness recorded: %s\n", indent, start, indent, ready); err != nil {
 		return err
 	}
 	if process.TerminalCause != "" {

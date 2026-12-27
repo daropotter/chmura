@@ -117,12 +117,14 @@ func TestDeployOwnerRunsPreparedDeployAndRecoversCompletion(t *testing.T) {
 
 func TestDeployOwnerRecordsVerifiedStartupFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		cause state.ProcessTerminalCause
+		name    string
+		cause   state.ProcessTerminalCause
+		problem state.StartProblem
 	}{
-		{"startup timeout", state.ProcessStartupTimeout},
-		{"early exit", state.ProcessExited},
-		{"watch loss", ""},
+		{"startup timeout", state.ProcessStartupTimeout, ""},
+		{"early exit", state.ProcessExited, ""},
+		{"container that did not start", state.ProcessExited, state.ContainerNotStarted},
+		{"watch loss", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -164,6 +166,9 @@ func TestDeployOwnerRecordsVerifiedStartupFailure(t *testing.T) {
 				container.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
 					ContainerID: container.ContainerID, StartedAt: container.State.Running.StartedAt, FinishedAt: metav1.Now(), ExitCode: 1,
 				}}
+				if tc.problem != "" {
+					container.State.Terminated.Reason = "StartError"
+				}
 			}
 			runtime.mu.Unlock()
 			lostReply := errors.New("lost failure receipt")
@@ -177,7 +182,7 @@ func TestDeployOwnerRecordsVerifiedStartupFailure(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, lostReply) || op.ID != "" || progressErr != nil || progress.Status != state.OperationFailed ||
+			if !errors.Is(err, lostReply) || op.ID != "" || progressErr != nil || progress.Status != state.OperationFailed || progress.StartProblem != tc.problem ||
 				processErr != nil || process.EverReady || process.Terminal == nil || process.Terminal.Cause != tc.cause {
 				t.Fatalf("failure was not retained: %+v %+v error=%v", progress, process, err)
 			}

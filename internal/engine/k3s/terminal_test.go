@@ -343,3 +343,37 @@ func TestPrepareProcessTerminalCanonicalExitEncoding(t *testing.T) {
 		t.Fatalf("canonical v1 encoding changed: %s %v", got.Terminal.Evidence, err)
 	}
 }
+
+func TestOnlyAContainerThatNeverStartedHasAStartProblem(t *testing.T) {
+	for reason, want := range map[string]state.StartProblem{"StartError": state.ContainerNotStarted, "Error": "", "OOMKilled": "", "": ""} {
+		t.Run(reason, func(t *testing.T) {
+			_, _, request := terminalInput(t, false)
+			exit := request.Cause.(*k3s.InstanceExitError)
+			exit.ExitCode, exit.Reason, exit.Message = 128, reason, `exec: "/run?key=hidden": no such file or directory`
+			prepared, err := k3s.PrepareProcessTerminal(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := k3s.TerminalStartProblem(prepared.Terminal); got != want {
+				t.Fatalf("got start problem %q, want %q", got, want)
+			}
+			if strings.Contains(string(prepared.Terminal.Evidence), "no such file") {
+				t.Fatalf("the runtime's text is stored: %s", prepared.Terminal.Evidence)
+			}
+			if told := strings.Contains(prepared.StartDetail, "no such file"); told != (want != "") || strings.Contains(prepared.StartDetail, "hidden") {
+				t.Fatalf("unexpected detail for the operator: %q", prepared.StartDetail)
+			}
+		})
+	}
+	for name, terminal := range map[string]state.ProcessTerminal{
+		"another cause":    {Cause: state.InstanceLost, Evidence: []byte(`{"version":1,"engine":"k3s","runtime-exit":{"reason":"StartError"}}`)},
+		"another engine":   {Cause: state.ProcessExited, Evidence: []byte(`{"version":1,"engine":"other","runtime-exit":{"reason":"StartError"}}`)},
+		"another version":  {Cause: state.ProcessExited, Evidence: []byte(`{"version":2,"engine":"k3s","runtime-exit":{"reason":"StartError"}}`)},
+		"no exit":          {Cause: state.ProcessExited, Evidence: []byte(`{"version":1,"engine":"k3s"}`)},
+		"unreadable facts": {Cause: state.ProcessExited, Evidence: []byte(`x`)},
+	} {
+		if got := k3s.TerminalStartProblem(terminal); got != "" {
+			t.Errorf("%s: got start problem %q from facts that this release cannot read", name, got)
+		}
+	}
+}

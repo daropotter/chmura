@@ -1,6 +1,7 @@
 package k3s
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -19,7 +20,8 @@ const maxStartProblemDetail = 2 << 10
 
 // StartProblemError tells what keeps an instance from starting its process. The
 // runtime keeps trying, or the next attempt creates a new instance, so it stays an
-// ErrInstanceUnavailable and is no evidence of a failed process.
+// ErrInstanceUnavailable and is no evidence of a failed process. A deploy worker also
+// uses it to tell why a deploy has failed, with the problem state.ContainerNotStarted.
 type StartProblemError struct {
 	Problem state.StartProblem
 	// Detail is the runtime's text. It uses engine terms and can differ between two
@@ -128,9 +130,29 @@ func pullProblem(message string) state.StartProblem {
 var addressParameters = regexp.MustCompile(`\?[^\s"]*[^\s":]`)
 
 func startProblem(problem state.StartProblem, reason, message string) error {
+	return &StartProblemError{Problem: problem, Detail: startDetail(reason, message)}
+}
+
+// startDetail prepares the runtime's text for the operator of the node.
+func startDetail(reason, message string) string {
 	detail := addressParameters.ReplaceAllString(reason+": "+message, "?...")
 	if len(detail) > maxStartProblemDetail {
 		detail = strings.ToValidUTF8(detail[:maxStartProblemDetail], "")
 	}
-	return &StartProblemError{Problem: problem, Detail: detail}
+	return detail
+}
+
+// startErrorReason is what containerd reports for a container whose process it could
+// not start. The container has an ID and an exit code, but nothing of it ever ran.
+const startErrorReason = "StartError"
+
+// TerminalStartProblem tells from the retained facts of a process that its container
+// never started, or returns nothing. Facts that this release cannot read prove nothing.
+func TerminalStartProblem(terminal state.ProcessTerminal) state.StartProblem {
+	var evidence processTerminalEvidence
+	if terminal.Cause != state.ProcessExited || json.Unmarshal(terminal.Evidence, &evidence) != nil ||
+		evidence.Version != 1 || evidence.Engine != "k3s" || evidence.Exit == nil || evidence.Exit.Reason != startErrorReason {
+		return ""
+	}
+	return state.ContainerNotStarted
 }

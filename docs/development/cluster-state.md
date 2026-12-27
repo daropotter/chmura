@@ -402,9 +402,15 @@ leaves out the parameters of an address, because they can hold a signature.
 
 No problem means that the node reported none. The image may still be downloading. A
 failure to prepare the network of the instance is only in the events of the Pod. An
-image whose start command does not exist counts as a process that exited
-(`runtime-exit`) without logs. So does an image that was built only for another CPU,
-except that its log usually says `exec format error`.
+image that was built only for another CPU counts as a process that exited
+(`runtime-exit`), and its log usually says `exec format error`.
+
+`container-not-started` is different, because nothing starts that container again. It has an
+exit record with the reason `StartError`, so the deploy fails with `runtime-exit`. The
+server reads the problem from that record and stores it with the failure. The agent never
+sends it in a heartbeat, so it also appears with an older agent. The runtime's text is not
+in the record. The agent prints it, or the server if it runs the deploy itself. An older
+agent does not print it.
 
 A problem stays known until the node accepts an instance or its process starts. The
 short time between two attempts does not clear it. `chmura status` shows it for the

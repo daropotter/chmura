@@ -150,14 +150,25 @@ func (c *NodeContacts) keepOwn(open []state.DeployWork) {
 }
 
 // startedStore clears the problem of a deploy once its process is recorded. The
-// server then watches that process until it is ready, before its attempt ends.
+// server then watches that process until it is ready, before its attempt ends. It
+// also keeps what the runtime said if the process never started.
 type startedStore struct {
 	DeployWorkerStore
 	contacts    *NodeContacts
 	operationID string
+	failed      *k3s.StartProblemError
 }
 
-func (s startedStore) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, process state.ProcessObservation) (state.Process, bool, error) {
+func (s *startedStore) CompleteDeploy(ctx context.Context, request state.DeployCompletion) (state.Operation, bool, error) {
+	// The reply can get lost, and a deploy that failed gets no further attempt. The
+	// retained facts of an earlier attempt have no text.
+	if request.Failure != nil && request.Failure.StartDetail != "" {
+		s.failed = &k3s.StartProblemError{Problem: request.StartProblem, Detail: request.Failure.StartDetail}
+	}
+	return s.DeployWorkerStore.CompleteDeploy(ctx, request)
+}
+
+func (s *startedStore) RecordDeployProcess(ctx context.Context, selection state.DeployGenerationSelection, process state.ProcessObservation) (state.Process, bool, error) {
 	recorded, changed, err := s.DeployWorkerStore.RecordDeployProcess(ctx, selection, process)
 	if err == nil {
 		s.contacts.clearOwn(s.operationID)
@@ -166,7 +177,7 @@ func (s startedStore) RecordDeployProcess(ctx context.Context, selection state.D
 }
 
 // GetProcess covers a process that a node's agent recorded.
-func (s startedStore) GetProcess(ctx context.Context, scope, slotID, generationID string) (state.Process, error) {
+func (s *startedStore) GetProcess(ctx context.Context, scope, slotID, generationID string) (state.Process, error) {
 	process, err := s.DeployWorkerStore.GetProcess(ctx, scope, slotID, generationID)
 	if err == nil {
 		s.contacts.clearOwn(s.operationID)

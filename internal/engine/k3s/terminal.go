@@ -105,6 +105,7 @@ func PrepareProcessTerminal(request ProcessTerminalRequest) (state.ProcessTermin
 	evidence := processTerminalEvidence{Version: 1, Engine: "k3s"}
 	var cause state.ProcessTerminalCause
 	var occurred time.Time
+	var detail string
 	switch {
 	case hasExit:
 		if exit.Instance != request.Instance || !exit.StartedAt.Equal(p.StartedAt) {
@@ -115,6 +116,9 @@ func PrepareProcessTerminal(request ProcessTerminalRequest) (state.ProcessTermin
 		}
 		cause, occurred = state.ProcessExited, exit.FinishedAt.UTC()
 		evidence.Exit = &terminalExit{exit.ResourceVersion, exit.ExitCode, exit.Reason, exit.StartedAt.UTC(), occurred}
+		if exit.Reason == startErrorReason {
+			detail = startDetail(exit.Reason, exit.Message)
+		}
 	case hasLost:
 		if lost.Instance != request.Instance {
 			return state.ProcessTerminalObservation{}, state.ErrConflict
@@ -182,7 +186,7 @@ func PrepareProcessTerminal(request ProcessTerminalRequest) (state.ProcessTermin
 		return state.ProcessTerminalObservation{}, fmt.Errorf("encode terminal evidence: %w", err)
 	}
 	return state.ProcessTerminalObservation{Scope: p.Scope, SlotID: p.SlotID, GenerationID: p.GenerationID, IdempotencyKey: request.IdempotencyKey,
-		Identity: identity, StartedAt: p.StartedAt.UTC(), Terminal: state.ProcessTerminal{Cause: cause, OccurredAt: occurred, Evidence: encoded}}, nil
+		Identity: identity, StartedAt: p.StartedAt.UTC(), Terminal: state.ProcessTerminal{Cause: cause, OccurredAt: occurred, Evidence: encoded}, StartDetail: detail}, nil
 }
 
 func terminalObservedAt(request ProcessTerminalRequest) (time.Time, error) {
