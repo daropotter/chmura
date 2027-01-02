@@ -487,9 +487,9 @@ With `successes` above 1 a pause during the start made it begin to count again.
 ## The checks go on when the runtime ends a watch
 
 The runtime ends every watch of a process after some time, by default 30 to 60
-minutes. The agent then looks at the process and watches it again, while its checks
-go on. If that fails, or takes more than 5 seconds, the observation is lost as before:
-the checks stop and start anew.
+minutes. The agent then opens a new watch and looks at the process again, while its
+checks go on. If that fails, or takes more than 5 seconds, the observation is lost as
+before: the checks stop and start anew.
 
 **Why.** Each end of a watch stopped the checks for about a second and reset their
 counters. An application that hung at that moment was restarted later than
@@ -504,6 +504,26 @@ the server was away, the checks did not start again at all until it answered.
   before.
 - A watch that lasted less than 5 seconds is not replaced, so a runtime that ends
   every watch at once is not asked without a pause.
+
+## A watch starts from the current state
+
+The agent watches a process from the current state of the runtime, and reads the
+process once more after the watch opens. It does not ask for the changes since the
+last one that it knows.
+
+**Why.** The runtime remembers only the recent changes of all processes on the
+cluster. For a process that did not change for long it refused the watch, and every
+later attempt too. The checks then never started again, and an application that hung
+was not restarted. This could follow every end of a watch and every restart of the
+agent.
+
+**Consequences.**
+
+- The start of an observation costs one more read.
+- The first states in a watch can be older than the one that the agent has read. It
+  compares their versions and ignores the older ones.
+- The agent needs no further permission. Listing the processes would also give a
+  version to start from, but needs the permission to list them.
 
 ## A deploy that does not become ready in time fails
 
