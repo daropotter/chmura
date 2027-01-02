@@ -191,6 +191,10 @@ successes          successes in a row that grant readiness   default 1
 unready-failures   failures in a row that revoke it          default 3
 ```
 
+A check that fails while the node's agent is paused counts as neither; the next
+one decides. This holds for pauses longer than 2 seconds, or than the check's
+`timeout` if that is shorter.
+
 Readiness drives both traffic and rollout progress. The defaults suit a typical
 HTTP service, so a declaration is often just `path` and `port`.
 
@@ -217,9 +221,8 @@ healthy:
 arrives within `startup-timeout`, the instance is considered failed. That removes
 the need for a separate startup probe.
 
-A check that fails while the node's agent is paused does not count towards
-`unhealthy-failures`; the next one decides. This holds for pauses longer than 2
-seconds, or than the check's `timeout` if that is shorter.
+As with `ready`, a check that fails while the node's agent is paused does not count
+towards `unhealthy-failures`.
 
 !!! warning "Never kill on a shared dependency"
     The classic mistake is pointing the killer at a dependency: the database

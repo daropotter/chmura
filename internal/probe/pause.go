@@ -1,6 +1,11 @@
 package probe
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/daropotter/chmura/internal/manifest"
+)
 
 // pauseGaps finds pauses of this process or its machine in the moments at which
 // it showed that it runs.
@@ -15,6 +20,21 @@ func (g *pauseGaps) observe(at time.Time) {
 		g.found = true
 	}
 	g.seen = at
+}
+
+// attemptOnce runs one attempt within the timeout of its check. An attempt that
+// failed while this process was paused is reported as interrupted: its timeout
+// went on meanwhile, so the failure says nothing about the application.
+func attemptOnce(ctx context.Context, check manifest.Probe, attempt func(context.Context, manifest.Probe) error) (interrupted bool, err error) {
+	paused := watchPauses(time.Duration(check.Timeout))
+	defer func() { interrupted = paused() && err != nil }()
+	ctx, stop := context.WithTimeout(ctx, time.Duration(check.Timeout))
+	defer stop()
+	err = attempt(ctx, check)
+	if cause := contextError(ctx); cause != nil {
+		return false, cause
+	}
+	return false, err
 }
 
 // watchPauses watches for pauses until the returned function is called, which

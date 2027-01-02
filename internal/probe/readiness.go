@@ -28,6 +28,8 @@ type Readiness struct {
 // onChange runs serially for the initial state and changes; it must return
 // promptly and update local state rather than perform blocking outbound I/O.
 // Cancellation or startup failure waits for the active attempt to clean up.
+// An attempt that failed while this process was paused is ignored, because its
+// timeout went on meanwhile: it leaves both streaks as they are.
 // Restart rules and process-only readiness are separate concerns.
 func MonitorReadiness(ctx context.Context, processStartedAt time.Time, health *manifest.Health,
 	attempt func(context.Context, manifest.Probe) error, onChange func(Readiness)) error {
@@ -173,15 +175,16 @@ func monitorReadiness(ctx context.Context, processStartedAt time.Time, health *m
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- schedule(workerCtx, time.Duration(config.Check.Interval), func(ctx context.Context) error {
-			ctx, stop := context.WithTimeout(ctx, time.Duration(config.Check.Timeout))
-			defer stop()
-			err := attempt(ctx, *config.Check)
-			if cause := contextError(ctx); cause != nil {
-				return cause
-			}
+		interrupted := false // the last attempt
+		done <- schedule(workerCtx, time.Duration(config.Check.Interval), func(ctx context.Context) (err error) {
+			interrupted, err = attemptOnce(ctx, *config.Check, attempt)
 			return err
-		}, func(err error) (time.Time, error) { return results.publish(workerCtx, err) })
+		}, func(err error) (time.Time, error) {
+			if interrupted {
+				return time.Now(), nil
+			}
+			return results.publish(workerCtx, err)
+		})
 	}()
 	defer func() { cancel(); <-done }()
 	timer := time.NewTimer(limit.left(time.Now()))
