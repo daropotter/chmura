@@ -92,10 +92,12 @@ func checkReadyProcess(tc pausedReadinessCase) {
 			cancel()
 			return nil
 		}
+		// The pause may begin right after the report, so the check has to run by then.
+		answer := time.After(tc.timeout / 2)
 		if checks == tc.interrupted {
 			fmt.Println("started")
 		}
-		time.Sleep(tc.timeout / 2)
+		<-answer
 		if tc.outcomes[checks-1] == '+' {
 			return nil
 		}
