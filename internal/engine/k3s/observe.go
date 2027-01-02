@@ -90,9 +90,8 @@ func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]ma
 // returns the version of the snapshot.
 func (r Resolver) openWatch(ctx context.Context, ref Instance, target Target) (watch.Interface, string, error) {
 	stream, err := r.Client.Pods(ref.Namespace).Watch(ctx, metav1.ListOptions{
-		FieldSelector:       fields.OneTermEqualSelector("metadata.name", ref.PodName).String(),
-		ResourceVersion:     "0", // the state that the runtime has at hand, then every change
-		AllowWatchBookmarks: true,
+		FieldSelector:   fields.OneTermEqualSelector("metadata.name", ref.PodName).String(),
+		ResourceVersion: "0", // the state that the runtime has at hand, then every change
 	})
 	if err != nil {
 		return nil, "", observationFailure(ctx, err)

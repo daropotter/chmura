@@ -80,6 +80,10 @@ func (r *watchedRuntime) Watch(ctx context.Context, options metav1.ListOptions) 
 	case err != nil || version != 0 && version < oldestKnown:
 		expired := apierrors.NewResourceExpired("too old resource version").Status()
 		stream.Error(&expired)
+	case version == 0 && options.AllowWatchBookmarks:
+		// So answers a runtime whose datastore cannot report its progress.
+		unsupported := apierrors.NewInternalError(errors.New("the required storage feature is disabled")).Status()
+		stream.Error(&unsupported)
 	case version == 0 && first != nil:
 		stream.Add(first.DeepCopy())
 	}
@@ -313,6 +317,27 @@ func TestObservationIgnoresAStateFromBeforeItsSnapshot(t *testing.T) {
 			})
 		})
 	}
+}
+
+// An end must not be hidden because its version cannot be compared.
+func TestObservationDoesNotIgnoreAnEndWithAnUnknownVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := &watchedRuntime{pod: observedPod()}
+		_, done := observeWatched(t, t.Context(), runtime)
+		exited := runtime.pod.DeepCopy()
+		exited.ResourceVersion = "v43"
+		markExited(exited)
+		runtime.streams[0].Modify(exited)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, k3s.ErrInstanceExited) {
+				t.Fatalf("error=%v, want an exit", err)
+			}
+		default:
+			t.Fatal("the checks of an ended process go on")
+		}
+	})
 }
 
 // A Pod can disappear between the requests that open an observation. A watch that

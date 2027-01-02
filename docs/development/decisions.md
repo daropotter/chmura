@@ -487,9 +487,9 @@ With `successes` above 1 a pause during the start made it begin to count again.
 ## The checks go on when the runtime ends a watch
 
 The runtime ends every watch of a process after some time, by default 30 to 60
-minutes. The agent then looks at the process and watches it again, while its checks
-go on. If that fails, or takes more than 5 seconds, the observation is lost as before:
-the checks stop and start anew.
+minutes. The agent then opens a new watch and looks at the process again, while its
+checks go on. If that fails, or takes more than 5 seconds, the observation is lost as
+before: the checks stop and start anew.
 
 **Why.** Each end of a watch stopped the checks for about a second and reset their
 counters. An application that hung at that moment was restarted later than

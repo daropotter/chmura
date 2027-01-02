@@ -81,10 +81,13 @@ in the watch. The watch starts from the current state (`resourceVersion=0`), not
 the version of a snapshot. That version is the last change of this Pod, and the API
 server remembers only the recent changes of all Pods, so it would refuse a Pod that
 did not change for long. The watch can begin with states that are older than the
-second snapshot; the observer ignores them.
+second snapshot; the observer ignores them. It does not ask for bookmarks: it does
+not use them, and an API server with an older etcd refuses them together with the
+current state.
 
 If the second snapshot shows the same process, the observer calls `onStart` once with
-the target; the callback must return promptly. The owner can start checks
+the target; the callback must return promptly. A Pod that is absent by then returns
+`ErrObservationLost` with the API error. The owner can start checks
 there, then cancel them and wait for cleanup when observation returns. A
 deleted or otherwise unavailable instance returns `ErrInstanceUnavailable`, while a changed
 pod UID or container ID returns `ErrStaleInstance`. Readiness changes, bookmarks
