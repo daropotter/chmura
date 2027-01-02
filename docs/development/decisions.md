@@ -477,8 +477,8 @@ With `successes` above 1 a pause during the start made it begin to count again.
 
 - An application that broke is noticed one check later for each pause that hits a
   check. While every check is interrupted, its readiness does not change.
-- The startup deadline still applies. After a pause across it, the application is
-  checked first, as before.
+- The startup deadline still applies. After a pause of more than 2 seconds across
+  it, the application is checked first, as before.
 - When a pause also breaks the watch of the process, the agent starts to check it
   anew, and the application is not ready until it has passed the checks again.
 
