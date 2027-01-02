@@ -61,7 +61,7 @@ func watchEvent(t *testing.T, w http.ResponseWriter, kind string, object any) {
 }
 
 func TestObserveInstanceStopsOnRuntimeChanges(t *testing.T) {
-	for _, mode := range []string{"deleted", "terminated", "waiting", "terminating pod", "pod replaced", "container restarted", "address changed", "start time changed"} {
+	for _, mode := range []string{"deleted", "deleted after a change", "replacement deleted", "terminated", "waiting", "terminating pod", "pod replaced", "container restarted", "address changed", "start time changed"} {
 		t.Run(mode, func(t *testing.T) {
 			pod := observedPod()
 			changed := pod.DeepCopy()
@@ -70,6 +70,13 @@ func TestObserveInstanceStopsOnRuntimeChanges(t *testing.T) {
 			switch mode {
 			case "deleted":
 				kind = "DELETED"
+			case "deleted after a change":
+				kind = "DELETED"
+				changed.Status.PodIP = "10.0.0.13"
+			case "replacement deleted":
+				kind = "DELETED"
+				changed.UID = "pod-generation-b"
+				want = k3s.ErrStaleInstance
 			case "terminated":
 				changed.Status.ContainerStatuses[1].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}
 			case "waiting":

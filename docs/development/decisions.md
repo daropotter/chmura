@@ -479,8 +479,31 @@ With `successes` above 1 a pause during the start made it begin to count again.
   check. While every check is interrupted, its readiness does not change.
 - The startup deadline still applies. After a pause of more than 2 seconds across
   it, the application is checked first, as before.
-- When a pause also breaks the watch of the process, the agent starts to check it
-  anew, and the application is not ready until it has passed the checks again.
+- When the agent loses the observation of the process, for example because the
+  connection to the runtime breaks during the pause and cannot be restored at once,
+  it starts to check the process anew. The application is then not ready until it
+  has passed the checks again.
+
+## The checks go on when the runtime ends a watch
+
+The runtime ends every watch of a process after some time, by default 30 to 60
+minutes. The agent then looks at the process and watches it again, while its checks
+go on. If that fails, or takes more than 5 seconds, the observation is lost as before:
+the checks stop and start anew.
+
+**Why.** Each end of a watch stopped the checks for about a second and reset their
+counters. An application that hung at that moment was restarted later than
+`unhealthy-failures` says, and a start with `successes` above 1 took longer. While
+the server was away, the checks did not start again at all until it answered.
+
+**Consequences.**
+
+- For up to 5 seconds the checks run without knowing whether their process still
+  runs. Its exit in that time is found by the new look at it.
+- There is one attempt. When the runtime itself restarts, the checks start anew as
+  before.
+- A watch that lasted less than 5 seconds is not replaced, so a runtime that ends
+  every watch at once is not asked without a pause.
 
 ## A deploy that does not become ready in time fails
 
