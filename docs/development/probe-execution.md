@@ -161,6 +161,13 @@ produces a failed attempt. Parent cancellation or an earlier parent deadline
 stops monitoring without declaring startup failure. The active attempt must
 honor cancellation; monitoring waits for it to return before exiting.
 
+The timeout of an attempt goes on while the agent's process or machine is paused.
+An attempt that failed and was interrupted by a pause is therefore no evidence: it
+neither counts nor resets a streak, and the next attempt follows after the
+interval. A pause is noticed when it is longer than 2 seconds, or than the timeout
+of the check if that is shorter. A success counts in any case. The startup
+deadline still decides about an application that never became ready.
+
 State observers run serially and must return promptly. Use them to update local
 instance facts; outbound reporting must be decoupled so a control-plane outage
 cannot block readiness processing or its startup deadline. The monitor only
@@ -194,11 +201,8 @@ waits for active cleanup and returns the context cause instead of an unhealthy
 decision. Attempts run serially with the same completion-based cadence as the
 readiness scheduler.
 
-The timeout of an attempt goes on while the agent's process or machine is paused.
-An attempt that failed and was interrupted by a pause is therefore no evidence: it
-neither counts nor resets the streak, and the next attempt follows after the
-interval. A pause is noticed when it is longer than 2 seconds, or than the timeout
-of the check if that is shorter. A success counts in any case.
+An attempt that failed and was interrupted by a pause of the agent is ignored, as
+in readiness monitoring: it neither counts nor resets the streak.
 
 An absent healthy rule or an omitted `healthy.check` schedules no additional
 probe and returns nil. The readiness probe is never inherited. Runtime exit

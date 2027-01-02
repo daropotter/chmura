@@ -465,6 +465,23 @@ with `unhealthy-failures: 1`, and repeated pauses with a higher number.
   An exit of the process is still noticed.
 - A shorter pause can still make a check fail that needs most of its timeout.
 
+## A readiness check that a pause of the agent interrupted does not count
+
+The rule above also applies to the readiness check: the failure is ignored, and
+the application stays ready or not ready as it was until the next check decides.
+
+**Why.** With `unready-failures: 1` one pause made a working application not ready.
+With `successes` above 1 a pause during the start made it begin to count again.
+
+**Consequences.**
+
+- An application that broke is noticed one check later for each pause that hits a
+  check. While every check is interrupted, its readiness does not change.
+- The startup deadline still applies. After a pause of more than 2 seconds across
+  it, the application is checked first, as before.
+- When a pause also breaks the watch of the process, the agent starts to check it
+  anew, and the application is not ready until it has passed the checks again.
+
 ## A deploy that does not become ready in time fails
 
 The server fails a deploy with the cause `readiness-timeout` when it is not ready

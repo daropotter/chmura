@@ -47,16 +47,9 @@ func MonitorHealthy(ctx context.Context, firstReady <-chan struct{}, health *man
 	case <-firstReady:
 	}
 	var failures manifest.Threshold
-	paused := false // during the last attempt
-	return schedule(ctx, time.Duration(config.Check.Interval), func(ctx context.Context) error {
-		watched := watchPauses(time.Duration(config.Check.Timeout))
-		defer func() { paused = watched() }()
-		ctx, stop := context.WithTimeout(ctx, time.Duration(config.Check.Timeout))
-		defer stop()
-		err := attempt(ctx, *config.Check)
-		if cause := contextError(ctx); cause != nil {
-			return cause
-		}
+	interrupted := false // the last attempt
+	return schedule(ctx, time.Duration(config.Check.Interval), func(ctx context.Context) (err error) {
+		interrupted, err = attemptOnce(ctx, *config.Check, attempt)
 		return err
 	}, func(outcome error) (time.Time, error) {
 		finishedAt := time.Now()
@@ -65,7 +58,7 @@ func MonitorHealthy(ctx context.Context, firstReady <-chan struct{}, health *man
 		}
 		if outcome == nil {
 			failures = 0
-		} else if !paused {
+		} else if !interrupted {
 			failures++
 			if failures == config.UnhealthyFailures {
 				return finishedAt, ErrUnhealthy
