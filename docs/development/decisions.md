@@ -505,6 +505,26 @@ the server was away, the checks did not start again at all until it answered.
 - A watch that lasted less than 5 seconds is not replaced, so a runtime that ends
   every watch at once is not asked without a pause.
 
+## A watch starts from the current state
+
+The agent watches a process from the current state of the runtime, and reads the
+process once more after the watch opens. It does not ask for the changes since the
+last one that it knows.
+
+**Why.** The runtime remembers only the recent changes of all processes on the
+cluster. For a process that did not change for long it refused the watch, and every
+later attempt too. The checks then never started again, and an application that hung
+was not restarted. This could follow every end of a watch and every restart of the
+agent.
+
+**Consequences.**
+
+- The start of an observation costs one more read.
+- The first states in a watch can be older than the one that the agent has read. It
+  compares their versions and ignores the older ones.
+- The agent needs no further permission. Listing the processes would also give a
+  version to start from, but needs the permission to list them.
+
 ## A deploy that does not become ready in time fails
 
 The server fails a deploy with the cause `readiness-timeout` when it is not ready

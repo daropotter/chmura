@@ -3,6 +3,7 @@ package k3s_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -22,6 +23,10 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
+// oldestKnown is the oldest version from which watchedRuntime can start a watch.
+// Its Pod changed before that, as on a cluster where other Pods change often.
+const oldestKnown = 100
+
 // watchedRuntime serves one Pod in fake time, without a network. Its watches end
 // only when a test ends them.
 type watchedRuntime struct {
@@ -29,11 +34,13 @@ type watchedRuntime struct {
 	coreclient.PodInterface
 
 	mu       sync.Mutex
-	pod      *corev1.Pod
+	pod      *corev1.Pod // nil after its deletion
+	cached   *corev1.Pod // the state that a watch shows first, if it is not pod
 	streams  []*watch.RaceFreeFakeWatcher
-	versions []string // from which the watches started
 	get      func(context.Context) error
 	open     func(context.Context) error
+	answers  int    // given so far
+	answered func() // runs after each answer
 }
 
 func (r *watchedRuntime) Pods(string) coreclient.PodInterface { return r }
@@ -46,6 +53,10 @@ func (r *watchedRuntime) Get(ctx context.Context, _ string, _ metav1.GetOptions)
 			return nil, err
 		}
 	}
+	defer r.afterAnswer()
+	if r.pod == nil {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, "app-a")
+	}
 	return r.pod.DeepCopy(), nil
 }
 
@@ -57,11 +68,41 @@ func (r *watchedRuntime) Watch(ctx context.Context, options metav1.ListOptions) 
 			return nil, err
 		}
 	}
-	r.versions = append(r.versions, options.ResourceVersion)
+	defer r.afterAnswer()
 	stream := watch.NewRaceFreeFake()
 	context.AfterFunc(ctx, stream.Stop) // as the real client does
 	r.streams = append(r.streams, stream)
+	first := r.pod
+	if r.cached != nil {
+		first = r.cached
+	}
+	switch version, err := strconv.Atoi(options.ResourceVersion); {
+	case err != nil || version != 0 && version < oldestKnown:
+		expired := apierrors.NewResourceExpired("too old resource version").Status()
+		stream.Error(&expired)
+	case version == 0 && first != nil:
+		stream.Add(first.DeepCopy())
+	}
 	return stream, nil
+}
+
+func (r *watchedRuntime) afterAnswer() {
+	r.answers++
+	if r.answered != nil {
+		r.answered()
+	}
+}
+
+// remove deletes the Pod. Only the watches that are open by then show it.
+func (r *watchedRuntime) remove() {
+	deleted := r.pod
+	deleted.ResourceVersion = "99"
+	r.pod = nil
+	for _, stream := range r.streams {
+		if !stream.IsStopped() {
+			stream.Delete(deleted.DeepCopy())
+		}
+	}
 }
 
 // endWatch ends the current watch as the runtime does after its time limit.
@@ -118,9 +159,8 @@ func TestObservationContinuesWhenTheRuntimeEndsItsWatch(t *testing.T) {
 			t.Fatalf("the end of a watch ended the observation: %v", err)
 		default:
 		}
-		// The last watch starts where the snapshot ends, so no change is missed.
-		if want := []string{"42", "43", "44", "45"}; !slices.Equal(runtime.versions, want) {
-			t.Fatalf("watches started from %v, want %v", runtime.versions, want)
+		if len(runtime.streams) != 4 {
+			t.Fatalf("%d watches, want 4", len(runtime.streams))
 		}
 		exited := runtime.pod.DeepCopy()
 		exited.ResourceVersion = "46"
@@ -235,6 +275,116 @@ func TestObservationIsLostWhenItCannotContinue(t *testing.T) {
 	}
 }
 
+// The state that a watch shows first can be older than the one already read.
+func TestObservationIgnoresAStateFromBeforeItsSnapshot(t *testing.T) {
+	for name, older := range map[string]func(*corev1.Pod){
+		"not started yet": func(p *corev1.Pod) { p.Status.ContainerStatuses[1].State = corev1.ContainerState{} },
+		"no address yet":  func(p *corev1.Pod) { p.Status.PodIP = "" },
+		"predecessor":     func(p *corev1.Pod) { p.UID = "pod-generation-0" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runtime := &watchedRuntime{pod: observedPod(), cached: observedPod()}
+				runtime.cached.ResourceVersion = "9" // older than 42, but not as text
+				older(runtime.cached)
+				runtime.answered = func() { // the watch goes on with the next states
+					for _, stream := range runtime.streams {
+						stream.Delete(runtime.cached.DeepCopy())
+						stream.Modify(runtime.pod.DeepCopy())
+					}
+				}
+				starts, done := observeWatched(t, t.Context(), runtime)
+				runtime.endWatch(nil)
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("an old state ended the observation: %v", err)
+				default:
+				}
+				exited := runtime.pod.DeepCopy()
+				exited.ResourceVersion = "101"
+				markExited(exited)
+				runtime.streams[1].Modify(exited)
+				if err := <-done; !errors.Is(err, k3s.ErrInstanceExited) || *starts != 1 {
+					t.Fatalf("exit after an old state: error=%v starts=%d", err, *starts)
+				}
+				runtime.checkWatchesStopped(t)
+			})
+		})
+	}
+}
+
+// A Pod can disappear between the requests that open an observation. A watch that
+// opens later does not tell so.
+func TestObservationFindsADeletionWhileItOpens(t *testing.T) {
+	for _, mode := range []string{"first watch", "next watch"} {
+		requests := 3 // read, watch, read
+		if mode == "next watch" {
+			requests = 2
+		}
+		for answers := 1; answers <= requests; answers++ {
+			t.Run(fmt.Sprintf("%s, after answer %d", mode, answers), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					runtime := &watchedRuntime{pod: observedPod()}
+					removeLater := func() {
+						last := runtime.answers + answers
+						runtime.answered = func() {
+							if runtime.answers == last {
+								runtime.remove()
+							}
+						}
+					}
+					var done chan error
+					if mode == "first watch" {
+						removeLater()
+						done = make(chan error, 1)
+						go func() {
+							done <- (k3s.Resolver{Client: runtime}).Observe(t.Context(), instance(), nil, func(k3s.Target) {})
+						}()
+					} else {
+						_, done = observeWatched(t, t.Context(), runtime)
+						runtime.mu.Lock()
+						removeLater()
+						runtime.mu.Unlock()
+						runtime.endWatch(nil)
+					}
+					time.Sleep(time.Second)
+					synctest.Wait()
+					select {
+					case err := <-done:
+						if err == nil {
+							t.Fatal("the deletion is not reported")
+						}
+					default:
+						t.Fatal("the checks of a deleted instance go on")
+					}
+					runtime.checkWatchesStopped(t)
+				})
+			})
+		}
+	}
+}
+
+// Checks must not start for a process that ended while the watch opened.
+func TestObservationDoesNotStartAfterAnExitWhileItOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := &watchedRuntime{pod: observedPod()}
+		runtime.answered = func() {
+			if runtime.answers == 1 {
+				runtime.pod.ResourceVersion = "43"
+				markExited(runtime.pod)
+			}
+		}
+		starts := 0
+		err := (k3s.Resolver{Client: runtime}).Observe(t.Context(), instance(), nil, func(k3s.Target) { starts++ })
+		if !errors.Is(err, k3s.ErrInstanceExited) || starts != 0 {
+			t.Fatalf("error=%v starts=%d, want an exit without a start", err, starts)
+		}
+		runtime.checkWatchesStopped(t)
+	})
+}
+
 // A runtime that ends every watch at once must not be asked without a pause.
 func TestObservationDoesNotContinueAfterAShortWatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -245,8 +395,8 @@ func TestObservationDoesNotContinueAfterAShortWatch(t *testing.T) {
 		runtime.endWatch(nil)
 		time.Sleep(5*time.Second - time.Nanosecond)
 		runtime.endWatch(nil)
-		if err := <-done; !errors.Is(err, k3s.ErrObservationLost) || len(runtime.versions) != 3 {
-			t.Fatalf("error=%v after %d watches", err, len(runtime.versions))
+		if err := <-done; !errors.Is(err, k3s.ErrObservationLost) || len(runtime.streams) != 3 {
+			t.Fatalf("error=%v after %d watches", err, len(runtime.streams))
 		}
 		runtime.checkWatchesStopped(t)
 	})

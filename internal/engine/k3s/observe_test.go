@@ -36,8 +36,8 @@ func observerClient(t *testing.T, pod *corev1.Pod, watchHandler http.HandlerFunc
 			_ = json.NewEncoder(w).Encode(pod)
 		case "/api/v1/namespaces/team-a/pods":
 			q := r.URL.Query()
-			if q.Get("watch") != "true" || q.Get("resourceVersion") != pod.ResourceVersion || q.Get("fieldSelector") != "metadata.name=app-a" {
-				t.Errorf("watch is not bound to its snapshot: %s", r.URL.RawQuery)
+			if q.Get("watch") != "true" || q.Get("resourceVersion") != "0" || q.Get("fieldSelector") != "metadata.name=app-a" {
+				t.Errorf("watch does not start from the current state: %s", r.URL.RawQuery)
 			}
 			watchHandler(w, r)
 		default:
@@ -99,8 +99,8 @@ func TestObserveInstanceStopsOnRuntimeChanges(t *testing.T) {
 			}
 			client := observerClient(t, pod, func(w http.ResponseWriter, r *http.Request) {
 				openWatch(w)
-				// A change between GET and opening the watch is delivered after
-				// snapshot version 42 rather than silently missed.
+				// A change after the watch opened is delivered even if the
+				// snapshot, version 42, is from before it.
 				watchEvent(t, w, kind, changed)
 				<-r.Context().Done()
 			})
@@ -195,9 +195,6 @@ func TestObserveInstanceDistinguishesLossOfObservation(t *testing.T) {
 			wantStarts, wantWatches := 1, int32(1)
 			if mode == "forbidden" || mode == "missing resource version" {
 				wantStarts = 0
-			}
-			if mode == "missing resource version" {
-				wantWatches = 0
 			}
 			if starts != wantStarts || watches.Load() != wantWatches {
 				t.Fatalf("unestablished observation started work: starts=%d watches=%d", starts, watches.Load())

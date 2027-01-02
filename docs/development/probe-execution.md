@@ -75,9 +75,16 @@ This is a point-in-time observation. Resolution does not pin an IP to a process
 generation; lifecycle supervision must cancel checks when that generation exits
 or is replaced. Concrete process/exec operations and agent wiring follow later.
 
-`Resolver.Observe` joins that snapshot to a name-filtered watch starting from
-its resource version. Once the watch opens, it calls `onStart` once with the
-snapshot target; the callback must return promptly. The owner can start checks
+`Resolver.Observe` joins that snapshot to a name-filtered watch. It opens the watch
+and then reads the Pod again, so every change is either in this second snapshot or
+in the watch. The watch starts from the current state (`resourceVersion=0`), not from
+the version of a snapshot. That version is the last change of this Pod, and the API
+server remembers only the recent changes of all Pods, so it would refuse a Pod that
+did not change for long. The watch can begin with states that are older than the
+second snapshot; the observer ignores them.
+
+If the second snapshot shows the same process, the observer calls `onStart` once with
+the target; the callback must return promptly. The owner can start checks
 there, then cancel them and wait for cleanup when observation returns. A
 deleted or otherwise unavailable instance returns `ErrInstanceUnavailable`, while a changed
 pod UID or container ID returns `ErrStaleInstance`. Readiness changes, bookmarks
@@ -92,14 +99,14 @@ or restart authorization. API-reported exit is not physical fencing; owner
 authorization and restart reconciliation remain separate responsibilities.
 
 The API server ends every watch after some time, by default 30 to 60 minutes. The
-observer then reads the Pod again. If the same process runs at the same address, it
-opens a new watch from that snapshot and the checks go on with their counters. An
+observer then opens a new watch and reads the Pod again in the same way. If the same
+process runs at the same address, the checks go on with their counters. An
 exit or a replacement between the two watches is reported like one from a watch
 event. A Pod that is absent by then returns `ErrObservationLost` with the API error.
 There is one attempt of at most 5 seconds, and none when the watch lasted less than
 5 seconds.
 
-A watch that cannot be replaced, API errors (including an expired resource version),
+A watch that cannot be replaced, API errors (including an expired version),
 invalid events or changed target address/start time return `ErrObservationLost` and
 preserve any API error cause. This means observation continuity is unknown, rather
 than that the application failed a health check. The observer closes its stream,
