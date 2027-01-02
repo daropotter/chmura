@@ -19,7 +19,9 @@ method waits for their cleanup, including active network dial callbacks, before
 returning. Parent cancellation/deadline takes precedence on return. Causes retain
 their meaning: `ErrStartupTimeout`, `ErrUnhealthy`, runtime unavailability or
 replacement, and `ErrObservationLost` are distinct. In particular, losing a watch
-is not evidence of an application crash or a failed health check.
+is not evidence of an application crash or a failed health check. A watch that the
+API server ends after its time limit is [replaced](probe-execution.md) without
+stopping the checks.
 
 A runtime-reported exit of the selected generation is further distinguished by
 `ErrInstanceExited`/`InstanceExitError`, retaining identity, version and exit
@@ -52,9 +54,9 @@ inspect the returned cause. No callbacks run after the method returns.
 
 The initial loop supports explicit HTTP/TCP readiness and optional independent
 HTTP/TCP or process-only healthy monitoring. Unsupported checks fail before
-observation. It does not restart, reconnect, adopt another generation, discover
-a container ID, or publish status. The caller must retain generation history and
-reconcile a gap explicitly; native Kubernetes readiness cannot supply that
+observation. It does not restart, resume a lost observation, adopt another
+generation, discover a container ID, or publish status. The caller must retain
+generation history and reconcile a gap explicitly; native Kubernetes readiness cannot supply that
 history. A generation already declared failed must not be resumed.
 
 For a current completed restart, `Resolver.BindRestartSuccessor` verifies and

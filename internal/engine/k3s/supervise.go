@@ -128,8 +128,9 @@ func prepareSupervisionPlan(plan deployment.InstancePlan) (deployment.InstancePl
 // On stop, any current readiness is revoked locally while EverReady is retained.
 // Errors distinguish health/startup failures, runtime loss/replacement and gaps
 // in observation. A confirmed exit or healthy failure returns RestartNeededError
-// wrapping its cause. This method never reconnects, adopts, restarts or writes status;
-// the owner reconciles those actions and persists generation history separately.
+// wrapping its cause. This method never resumes a lost observation, adopts,
+// restarts or writes status; the owner reconciles those actions and persists
+// generation history separately.
 // Use Resume when recovering a generation with retained process history.
 func (s Supervisor) Monitor(ctx context.Context, request SupervisionRequest, onChange func(probe.Readiness)) error {
 	return s.monitor(ctx, request, onChange, time.Time{})

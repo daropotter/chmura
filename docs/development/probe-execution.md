@@ -91,13 +91,19 @@ if it carries a final termination report, so deletion is not an implicit exit
 or restart authorization. API-reported exit is not physical fencing; owner
 authorization and restart reconciliation remain separate responsibilities.
 
-Watch closure, API errors (including an expired resource version), invalid events
-or changed target address/start time return `ErrObservationLost` and preserve
-any API error cause. This means observation continuity is unknown, rather than
-that the application failed a health check. The observer closes its stream,
-does not reconnect or adopt a new generation, and leaves explicit reconciliation
-to the owner. Parent stop retains its context cause. Neither snapshot nor watch
-pins an IP to a generation or makes runtime event delivery instantaneous.
+The API server ends every watch after some time, by default 30 to 60 minutes. The
+observer then reads the Pod again. If the same process runs at the same address, it
+opens a new watch from that snapshot and the checks go on with their counters. A
+change between the two watches is handled like a watch event. There is one attempt
+of at most 5 seconds, and none when the watch lasted less than 5 seconds.
+
+A watch that cannot be replaced, API errors (including an expired resource version),
+invalid events or changed target address/start time return `ErrObservationLost` and
+preserve any API error cause. This means observation continuity is unknown, rather
+than that the application failed a health check. The observer closes its stream,
+does not adopt a new generation, and leaves explicit reconciliation to the owner.
+Parent stop retains its context cause. Neither snapshot nor watch pins an IP to a
+generation or makes runtime event delivery instantaneous.
 
 `probe.Schedule` serially invokes an attempt function for one check. It starts
 immediately and waits at least one interval from each completion before the next

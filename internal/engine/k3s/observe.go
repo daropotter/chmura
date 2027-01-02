@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/daropotter/chmura/internal/manifest"
 	corev1 "k8s.io/api/core/v1"
@@ -17,13 +18,27 @@ import (
 // distinct from a known instance exit/replacement and from probe health failures.
 var ErrObservationLost = errors.New("runtime instance observation was lost")
 
+// errWatchEnded means the runtime ended a watch without an error. Kubernetes does
+// so with every watch after some time.
+var errWatchEnded = errors.New("watch stream closed")
+
+const (
+	// A watch that ended sooner is not replaced, or a runtime that ends every
+	// watch at once would be asked again and again without a pause.
+	minWatchTime = 5 * time.Second
+	// The checks go on while a new watch opens, but not for longer than this
+	// without knowing whether their process still runs.
+	reopenTimeout = 5 * time.Second
+)
+
 // Observe establishes a watch from the selected generation's snapshot version,
 // then calls onStart once with that snapshot's target. onStart must return
 // promptly; the owner can start checks there and must cancel/wait for them when
-// Observe returns. Changes to Kubernetes readiness do not end observation.
-// The watch is stopped on return. Observation does not pin an IP, restart work,
-// reconnect after a gap, or adopt another generation; it reports loss of
-// continuity so the owner can reconcile explicitly.
+// Observe returns. Changes to Kubernetes readiness do not end observation, and
+// neither does the end of a watch if a new snapshot shows the same process and a
+// new watch opens from it. All watches are stopped on return. Observation does
+// not pin an IP, restart work or adopt another generation; when it cannot
+// continue it reports that, so the owner can reconcile explicitly.
 func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]manifest.Port, onStart func(Target)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -39,22 +54,71 @@ func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]ma
 	if err != nil {
 		return err
 	}
-	if pod.ResourceVersion == "" {
-		return observationFailure(ctx, errors.New("snapshot has no resource version"))
-	}
-	stream, err := r.Client.Pods(ref.Namespace).Watch(ctx, metav1.ListOptions{
-		FieldSelector:       fields.OneTermEqualSelector("metadata.name", ref.PodName).String(),
-		ResourceVersion:     pod.ResourceVersion,
-		AllowWatchBookmarks: true,
-	})
+	session, stop := context.WithCancel(ctx)
+	defer stop()
+	stream, err := r.watchPod(session, ref, pod.ResourceVersion)
 	if err != nil {
 		return observationFailure(ctx, err)
 	}
-	defer stream.Stop()
 	if err := ctx.Err(); err != nil {
+		stream.Stop()
 		return err
 	}
 	onStart(target)
+	for {
+		opened := time.Now()
+		err := followWatch(ctx, stream, ref, target)
+		if !errors.Is(err, errWatchEnded) || time.Since(opened) < minWatchTime {
+			return err
+		}
+		// A late answer must not continue the observation, so the limit ends the
+		// whole session.
+		limit := time.AfterFunc(reopenTimeout, stop)
+		stream, err = r.reopenWatch(session, ref, target)
+		if !limit.Stop() {
+			if stream != nil {
+				stream.Stop()
+			}
+			return observationFailure(ctx, errors.New("no answer after the watch stream closed"))
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (r Resolver) watchPod(ctx context.Context, ref Instance, version string) (watch.Interface, error) {
+	if version == "" {
+		return nil, errors.New("snapshot has no resource version")
+	}
+	return r.Client.Pods(ref.Namespace).Watch(ctx, metav1.ListOptions{
+		FieldSelector:       fields.OneTermEqualSelector("metadata.name", ref.PodName).String(),
+		ResourceVersion:     version,
+		AllowWatchBookmarks: true,
+	})
+}
+
+// reopenWatch continues an observation whose watch ended. The new snapshot shows
+// what changed in between.
+func (r Resolver) reopenWatch(ctx context.Context, ref Instance, target Target) (watch.Interface, error) {
+	pod, err := r.readPod(ctx, ref)
+	if err != nil {
+		return nil, observationFailure(ctx, err)
+	}
+	if err := sameProcess(ctx, pod, ref, target); err != nil {
+		return nil, err
+	}
+	stream, err := r.watchPod(ctx, ref, pod.ResourceVersion)
+	if err != nil {
+		return nil, observationFailure(ctx, err)
+	}
+	return stream, nil
+}
+
+// followWatch returns when the watch shows that the process changed, or when it
+// ends. It stops the watch.
+func followWatch(ctx context.Context, stream watch.Interface, ref Instance, target Target) error {
+	defer stream.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -64,7 +128,7 @@ func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]ma
 			return ctx.Err()
 		case event, open := <-stream.ResultChan():
 			if !open {
-				return observationFailure(ctx, errors.New("watch stream closed"))
+				return observationFailure(ctx, errWatchEnded)
 			}
 			switch event.Type {
 			case watch.Bookmark:
@@ -76,30 +140,36 @@ func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]ma
 				if !ok || pod == nil || pod.Name == "" || pod.Namespace == "" || pod.UID == "" || pod.ResourceVersion == "" {
 					return observationFailure(ctx, errors.New("watch returned an incomplete pod identity"))
 				}
-				current, err := targetFromPod(pod, ref, nil)
+				err := sameProcess(ctx, pod, ref, target)
 				var exited *InstanceExitError
-				if errors.As(err, &exited) {
-					if event.Type == watch.Deleted {
-						return fmt.Errorf("%w: pod was deleted", ErrInstanceUnavailable)
-					}
-					if !exited.StartedAt.Equal(target.ProcessStartedAt) {
-						return observationFailure(ctx, errors.New("exited process start time changed"))
-					}
+				if event.Type == watch.Deleted && (err == nil || errors.As(err, &exited)) {
+					return fmt.Errorf("%w: pod was deleted", ErrInstanceUnavailable)
 				}
 				if err != nil {
 					return err
-				}
-				if event.Type == watch.Deleted {
-					return fmt.Errorf("%w: pod was deleted", ErrInstanceUnavailable)
-				}
-				if current.Network.Host != target.Network.Host || !current.ProcessStartedAt.Equal(target.ProcessStartedAt) {
-					return observationFailure(ctx, errors.New("instance target changed"))
 				}
 			default:
 				return observationFailure(ctx, fmt.Errorf("unexpected watch event %q", event.Type))
 			}
 		}
 	}
+}
+
+// sameProcess returns nil while the Pod still runs the observed process at the
+// same address.
+func sameProcess(ctx context.Context, pod *corev1.Pod, ref Instance, target Target) error {
+	current, err := targetFromPod(pod, ref, nil)
+	var exited *InstanceExitError
+	if errors.As(err, &exited) && !exited.StartedAt.Equal(target.ProcessStartedAt) {
+		return observationFailure(ctx, errors.New("exited process start time changed"))
+	}
+	if err != nil {
+		return err
+	}
+	if current.Network.Host != target.Network.Host || !current.ProcessStartedAt.Equal(target.ProcessStartedAt) {
+		return observationFailure(ctx, errors.New("instance target changed"))
+	}
+	return nil
 }
 
 func observationFailure(ctx context.Context, err error) error {
