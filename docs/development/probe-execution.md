@@ -93,9 +93,11 @@ authorization and restart reconciliation remain separate responsibilities.
 
 The API server ends every watch after some time, by default 30 to 60 minutes. The
 observer then reads the Pod again. If the same process runs at the same address, it
-opens a new watch from that snapshot and the checks go on with their counters. A
-change between the two watches is handled like a watch event. There is one attempt
-of at most 5 seconds, and none when the watch lasted less than 5 seconds.
+opens a new watch from that snapshot and the checks go on with their counters. An
+exit or a replacement between the two watches is reported like one from a watch
+event. A Pod that is absent by then returns `ErrObservationLost` with the API error.
+There is one attempt of at most 5 seconds, and none when the watch lasted less than
+5 seconds.
 
 A watch that cannot be replaced, API errors (including an expired resource version),
 invalid events or changed target address/start time return `ErrObservationLost` and

@@ -58,8 +58,10 @@ func (r *watchedRuntime) Watch(ctx context.Context, options metav1.ListOptions) 
 		}
 	}
 	r.versions = append(r.versions, options.ResourceVersion)
-	r.streams = append(r.streams, watch.NewRaceFreeFake())
-	return r.streams[len(r.streams)-1], nil
+	stream := watch.NewRaceFreeFake()
+	context.AfterFunc(ctx, stream.Stop) // as the real client does
+	r.streams = append(r.streams, stream)
+	return stream, nil
 }
 
 // endWatch ends the current watch as the runtime does after its time limit.
@@ -77,6 +79,7 @@ func (r *watchedRuntime) endWatch(change func(*corev1.Pod)) {
 
 func (r *watchedRuntime) checkWatchesStopped(t *testing.T) {
 	t.Helper()
+	synctest.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, stream := range r.streams {
@@ -184,15 +187,15 @@ func TestObservationIsLostWhenItCannotContinue(t *testing.T) {
 	for name, tc := range map[string]struct {
 		get, open func(context.Context) error
 		cause     error
-		hangs     bool
+		waits     time.Duration
 		cancel    bool
 	}{
 		"pod is absent":           {get: func(context.Context) error { return absent }, cause: absent},
 		"runtime is away":         {get: func(context.Context) error { return refused }, cause: refused},
 		"watch is refused":        {open: func(context.Context) error { return refused }, cause: refused},
-		"no answer about the pod": {get: hang, hangs: true},
-		"no answer to the watch":  {open: hang, hangs: true},
-		"canceled meanwhile":      {get: hang, hangs: true, cancel: true},
+		"no answer about the pod": {get: hang, waits: 5 * time.Second},
+		"no answer to the watch":  {open: hang, waits: 5 * time.Second},
+		"canceled meanwhile":      {get: hang, waits: time.Second, cancel: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -210,10 +213,12 @@ func TestObservationIsLostWhenItCannotContinue(t *testing.T) {
 					cancel()
 				}
 				err := <-done
-				waited := time.Since(ended)
+				if waited := time.Since(ended); waited != tc.waits {
+					t.Fatalf("the observation ended after %s, want %s: %v", waited, tc.waits, err)
+				}
 				if tc.cancel {
-					if !errors.Is(err, context.Canceled) || errors.Is(err, k3s.ErrObservationLost) || waited != time.Second {
-						t.Fatalf("stop by the owner: %v after %s", err, waited)
+					if !errors.Is(err, context.Canceled) || errors.Is(err, k3s.ErrObservationLost) {
+						t.Fatalf("stop by the owner: %v", err)
 					}
 					return
 				}
@@ -223,9 +228,6 @@ func TestObservationIsLostWhenItCannotContinue(t *testing.T) {
 				}
 				if tc.cause != nil && !errors.Is(err, tc.cause) {
 					t.Fatalf("cause is lost: %v", err)
-				}
-				if tc.hangs != (waited > 0) || waited > 10*time.Second {
-					t.Fatalf("the observation ended after %s", waited)
 				}
 				runtime.checkWatchesStopped(t)
 			})
@@ -239,9 +241,11 @@ func TestObservationDoesNotContinueAfterAShortWatch(t *testing.T) {
 		runtime := &watchedRuntime{pod: observedPod()}
 		_, done := observeWatched(t, t.Context(), runtime)
 		runtime.endWatch(nil)
-		synctest.Wait()
+		time.Sleep(5 * time.Second)
 		runtime.endWatch(nil)
-		if err := <-done; !errors.Is(err, k3s.ErrObservationLost) || len(runtime.versions) != 2 {
+		time.Sleep(5*time.Second - time.Nanosecond)
+		runtime.endWatch(nil)
+		if err := <-done; !errors.Is(err, k3s.ErrObservationLost) || len(runtime.versions) != 3 {
 			t.Fatalf("error=%v after %d watches", err, len(runtime.versions))
 		}
 		runtime.checkWatchesStopped(t)

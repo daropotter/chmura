@@ -72,7 +72,7 @@ func (r Resolver) Observe(ctx context.Context, ref Instance, ports map[string]ma
 			return err
 		}
 		// A late answer must not continue the observation, so the limit ends the
-		// whole session.
+		// whole session. A context for the opening alone would end the new watch too.
 		limit := time.AfterFunc(reopenTimeout, stop)
 		stream, err = r.reopenWatch(session, ref, target)
 		if !limit.Stop() {
@@ -141,8 +141,7 @@ func followWatch(ctx context.Context, stream watch.Interface, ref Instance, targ
 					return observationFailure(ctx, errors.New("watch returned an incomplete pod identity"))
 				}
 				err := sameProcess(ctx, pod, ref, target)
-				var exited *InstanceExitError
-				if event.Type == watch.Deleted && (err == nil || errors.As(err, &exited)) {
+				if event.Type == watch.Deleted && !errors.Is(err, ErrStaleInstance) {
 					return fmt.Errorf("%w: pod was deleted", ErrInstanceUnavailable)
 				}
 				if err != nil {
